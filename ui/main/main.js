@@ -46,6 +46,31 @@ const closeBtnCompact = document.getElementById('close-btn-compact');
 const visualizerContainer = document.getElementById('audioVisualizer');
 const micWrapper = document.querySelector('.mic-button-wrapper');
 const mainContainer = document.querySelector('.container');
+
+if (/Mac/i.test(navigator.platform)) {
+    document.documentElement.classList.add('macos-vibrancy');
+    let previousMaterialBounds = '';
+    let materialUpdatePending = false;
+    const syncMaterial = () => {
+        const compact = document.body.classList.contains('compact-mode');
+        const surface = compact ? document.querySelector('.compact-handle') : mainContainer;
+        const rect = surface?.getBoundingClientRect();
+        if (rect && rect.width > 0 && rect.height > 0 && !materialUpdatePending) {
+            const bounds = { x: rect.x, y: rect.y, width: rect.width, height: rect.height,
+                radius: compact ? Math.min(30, rect.height / 2) : 14 };
+            const signature = JSON.stringify(bounds);
+            if (signature !== previousMaterialBounds) {
+                materialUpdatePending = true;
+                invoke('update_main_material_bounds', bounds).then(() => {
+                    previousMaterialBounds = signature;
+                }).catch(error => console.warn('Failed to update main material:', error))
+                    .finally(() => { materialUpdatePending = false; });
+            }
+        }
+        requestAnimationFrame(syncMaterial);
+    };
+    requestAnimationFrame(syncMaterial);
+}
 const compactHandle = document.querySelector('.compact-handle');
 const status = { textContent: '' }; // Dummy status object since we don't have a status element
 

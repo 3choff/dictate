@@ -27,6 +27,11 @@ body.transitioning.compact-exit {
     opacity: 0.95;
 }
 
+html.macos-vibrancy .container,
+html.macos-vibrancy body.compact-mode:not(.compact-idle) .compact-handle {
+    background-color: transparent;
+}
+
 .container {
     display: flex;
     flex-direction: column;

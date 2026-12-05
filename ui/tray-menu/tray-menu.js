@@ -1,6 +1,10 @@
 const { invoke } = window.__TAURI__?.core || {};
 const { getCurrentWindow } = window.__TAURI__?.window || {};
 
+if (/Mac/i.test(navigator.platform)) {
+    document.documentElement.classList.add('macos-vibrancy');
+}
+
 async function safeHide() {
     try {
         const w = getCurrentWindow();

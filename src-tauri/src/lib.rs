@@ -419,6 +419,11 @@ pub fn run() {
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
                 if let Some(window) = app.get_webview_window("main") {
                     services::macos::configure_dictation_window(&window)?;
+                    services::macos::set_settings_appearance(&window,
+                        commands::settings::get_settings_sync(app.handle())?.dark_mode_enabled)?;
+                    window_vibrancy::apply_vibrancy(&window,
+                        window_vibrancy::NSVisualEffectMaterial::Popover,
+                        Some(window_vibrancy::NSVisualEffectState::Active), Some(14.0))?;
                 }
             }
             // Initialize VAD session manager
@@ -458,6 +463,14 @@ pub fn run() {
             .focusable(true);
 
             if let Ok(tray_menu_wnd) = tray_menu_builder.build() {
+                #[cfg(target_os = "macos")]
+                {
+                    services::macos::set_settings_appearance(&tray_menu_wnd,
+                        commands::settings::get_settings_sync(app.handle())?.dark_mode_enabled)?;
+                    window_vibrancy::apply_vibrancy(&tray_menu_wnd,
+                        window_vibrancy::NSVisualEffectMaterial::Popover,
+                        Some(window_vibrancy::NSVisualEffectState::Active), Some(12.0))?;
+                }
                 let ever_focused = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                 let w_ref = tray_menu_wnd.clone();
                 let ever_focused_ref = ever_focused.clone();
@@ -665,6 +678,7 @@ pub fn run() {
             commands::get_app_version,
             commands::get_latest_release_tag,
             commands::update_settings_size,
+            commands::update_main_material_bounds,
             commands::update_tray_menu_size,
             commands::start_streaming_transcription,
             commands::send_streaming_audio,

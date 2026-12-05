@@ -21,12 +21,13 @@
 
         body {
             display: flex;
-            align-items: flex-start;
+            align-items: flex-end;
             justify-content: flex-start;
             padding: 12px;
         }
 
         #transcript-container {
+            width: max-content;
             max-width: 100%;
             min-height: 32px;
             display: flex;
@@ -41,6 +42,7 @@
         }
 
         #transcript-text {
+            width: max-content;
             background: rgba(0, 0, 0, 0.75);
             color: #ffffff;
             font-family: 'Segoe UI', 'Inter', system-ui, -apple-system, sans-serif;
@@ -55,32 +57,143 @@
             -webkit-backdrop-filter: blur(8px);
             box-shadow: 0 2px 12px rgba(0, 0, 0, 0.3);
         }
+
+        #transcript-viewport {
+            height: 22.4px;
+            max-height: 89.6px; /* Grow from one line up to four. */
+            overflow: hidden;
+            overflow-wrap: anywhere;
+            white-space: pre-wrap;
+        }
+
+        #transcript-viewport.scrolled {
+            -webkit-mask-image: linear-gradient(to bottom, transparent, #000 22.4px);
+            mask-image: linear-gradient(to bottom, transparent, #000 22.4px);
+        }
+    </style>
+    <style>
+        html.macos-vibrancy #transcript-text {
+            background: transparent;
+            backdrop-filter: none;
+            -webkit-backdrop-filter: none;
+            box-shadow: none;
+        }
+        html.macos-vibrancy[data-theme="light"] #transcript-text {
+            color: #161616;
+        }
     </style>
 </head>
 <body>
     <div id="transcript-container">
-        <div id="transcript-text"></div>
+        <div id="transcript-text"><div id="transcript-viewport"><div id="transcript-content"></div></div></div>
     </div>
 
     <script>
         const container = document.getElementById('transcript-container');
         const textEl = document.getElementById('transcript-text');
+        const viewport = document.getElementById('transcript-viewport');
+        const transcript = document.getElementById('transcript-content');
+        let clearTimer;
+        let scrollFrame;
+        let previousFrameTime;
+        let widthLocked = false;
+        let growingWidth = 0;
+
+        function sizeTranscript() {
+            if (!widthLocked) {
+                // Use an offscreen probe: temporarily unwrapping the live text
+                // collapses its scroll range and resets scrollTop on each word.
+                const probe = transcript.cloneNode(true);
+                Object.assign(probe.style, {
+                    position: 'fixed', visibility: 'hidden', width: 'max-content',
+                    maxWidth: 'none', pointerEvents: 'none'
+                });
+                probe.removeAttribute('id');
+                textEl.appendChild(probe);
+                const naturalWidth = probe.getBoundingClientRect().width;
+                probe.remove();
+                const style = getComputedStyle(textEl);
+                const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+                const maximumWidth = Math.min(480, document.body.clientWidth - 24);
+                growingWidth = Math.min(maximumWidth, Math.max(growingWidth, Math.ceil(naturalWidth + padding)));
+                textEl.style.width = `${growingWidth}px`;
+                widthLocked = growingWidth >= maximumWidth;
+            }
+            const lineHeight = parseFloat(getComputedStyle(textEl).lineHeight);
+            const height = Math.min(lineHeight * 4,
+                Math.max(lineHeight, transcript.getBoundingClientRect().height));
+            viewport.style.height = `${height}px`;
+        }
+
+        function followTranscript(time) {
+            const target = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+            const elapsed = previousFrameTime ? Math.min(50, time - previousFrameTime) : 16;
+            previousFrameTime = time;
+            const remaining = target - viewport.scrollTop;
+            viewport.scrollTop = Math.abs(remaining) < 1 ? target
+                : viewport.scrollTop + remaining * (1 - Math.exp(-elapsed / 55));
+            viewport.classList.toggle('scrolled', viewport.scrollTop > 1);
+            if (Math.abs(target - viewport.scrollTop) > 1) {
+                scrollFrame = requestAnimationFrame(followTranscript);
+            } else {
+                scrollFrame = null;
+                previousFrameTime = null;
+            }
+        }
+
+        if (/Mac/i.test(navigator.platform)) {
+            document.documentElement.classList.add('macos-vibrancy');
+            const { invoke } = window.__TAURI__.core;
+            invoke('get_settings').then(settings => {
+                document.documentElement.dataset.theme = settings.dark_mode_enabled ? 'dark' : 'light';
+            });
+            let previous = '';
+            let pending = false;
+            const syncMaterial = () => {
+                const rect = textEl.getBoundingClientRect();
+                const bounds = { x: rect.x, y: rect.y, width: Math.max(1, rect.width),
+                    height: Math.max(1, rect.height), radius: 12,
+                    shown: container.classList.contains('visible') };
+                const signature = JSON.stringify(bounds);
+                if (!pending && signature !== previous) {
+                    pending = true;
+                    invoke('update_main_material_bounds', bounds).then(() => { previous = signature; })
+                        .catch(error => console.warn('Overlay material update failed:', error))
+                        .finally(() => { pending = false; });
+                }
+                requestAnimationFrame(syncMaterial);
+            };
+            requestAnimationFrame(syncMaterial);
+        }
 
         // Expose global functions for Rust to call via window.eval()
         window.__updateOverlayText__ = function(text) {
             if (text && text.trim()) {
-                textEl.textContent = text;
+                clearTimeout(clearTimer);
+                transcript.textContent = text;
+                sizeTranscript();
                 container.classList.add('visible');
+                if (!scrollFrame) scrollFrame = requestAnimationFrame(followTranscript);
             } else {
                 window.__clearOverlayText__();
             }
         };
 
         window.__clearOverlayText__ = function() {
+            clearTimeout(clearTimer);
+            cancelAnimationFrame(scrollFrame);
+            scrollFrame = null;
+            previousFrameTime = null;
             container.classList.remove('visible');
             // Clear text after fade-out transition
-            setTimeout(() => {
-                textEl.textContent = '';
+            clearTimer = setTimeout(() => {
+                transcript.textContent = '';
+                widthLocked = false;
+                growingWidth = 0;
+                textEl.style.width = '';
+                viewport.style.height = '22.4px';
+                viewport.scrollTop = 0;
+                viewport.classList.remove('scrolled');
             }, 200);
         };
 

@@ -84,6 +84,27 @@ textarea {
     flex-direction: column;
 }
 
+/* Let AppKit's Popover material supply the window color and blur. */
+html.macos-vibrancy .window-frame {
+    background-color: transparent;
+}
+
+html.macos-vibrancy[data-theme="light"] {
+    --secondary-bg: rgba(255, 255, 255, 0.22);
+}
+
+html.macos-vibrancy[data-theme="dark"] {
+    --secondary-bg: rgba(255, 255, 255, 0.05);
+}
+
+html.macos-vibrancy[data-theme="light"] .settings-group-body {
+    border-color: rgba(0, 0, 0, 0.10);
+}
+
+html.macos-vibrancy[data-theme="dark"] .settings-group-body {
+    border-color: rgba(255, 255, 255, 0.12);
+}
+
 .settings-popup {
     padding: 0 15px 15px 15px;
 }
@@ -446,6 +467,7 @@ textarea {
 .settings-container {
     display: flex;
     flex: 1;
+    min-height: 0;
     overflow: hidden;
 }
 
@@ -526,7 +548,7 @@ textarea {
 }
 
 #content-container {
-    flex: 1;
+    flex: 1 0 auto;
     display: flex;
     flex-direction: column;
 }
@@ -534,7 +556,7 @@ textarea {
 .settings-section {
     display: none;
     flex-direction: column;
-    height: 100%;
+    height: auto;
 }
 
 .settings-section.active {

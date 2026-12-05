@@ -10,11 +10,60 @@ import { i18n } from '../shared/i18n.js';
 const { invoke } = window.__TAURI__?.core || {};
 const { getCurrentWindow } = window.__TAURI__?.window || {};
 
+if (/Mac/i.test(navigator.platform)) {
+    document.documentElement.classList.add('macos-vibrancy');
+}
+
 // State management
 let isLoadingSettings = false;
 let isSavingSettings = false;
 let currentSection = 'general';
 let sections = {}; // Will be initialized after i18n
+
+let settingsSizeTimer;
+function scheduleSettingsSize() {
+    clearTimeout(settingsSizeTimer);
+    settingsSizeTimer = setTimeout(measureSettingsSize, 80);
+}
+
+function measureSettingsSize() {
+    const content = document.querySelector('.settings-content');
+    const footer = document.querySelector('.settings-footer');
+    const container = document.getElementById('content-container');
+    if (!content || !footer || !container) return;
+    const padding = getComputedStyle(content);
+    const horizontalPadding = parseFloat(padding.paddingLeft) + parseFloat(padding.paddingRight);
+    // Measure at the width without a scrollbar, independent of the current
+    // viewport height. Restore all live styles before the browser paints.
+    const width = content.getBoundingClientRect().width - horizontalPadding;
+    let tallest = 0;
+    const footerStyle = footer.style.cssText;
+    try {
+        footer.style.display = 'flex';
+        const footerHeight = footer.getBoundingClientRect().height;
+        for (const section of container.children) {
+            const original = section.style.cssText;
+            try {
+                Object.assign(section.style, {
+                    display: 'block', position: 'absolute', visibility: 'hidden',
+                    height: 'auto', width: `${width}px`, pointerEvents: 'none'
+                });
+                const height = Math.max(section.scrollHeight, section.getBoundingClientRect().height);
+                tallest = Math.max(tallest, height + (section.id === 'about-section' ? 0 : footerHeight));
+            } finally {
+                section.style.cssText = original;
+            }
+        }
+    } finally {
+        footer.style.cssText = footerStyle;
+    }
+    const top = document.querySelector('.top-bar').getBoundingClientRect().height;
+    const height = Math.ceil(top + tallest + parseFloat(padding.paddingTop) + parseFloat(padding.paddingBottom) + 4);
+    invoke('update_settings_size', { width: Math.ceil(document.body.getBoundingClientRect().width), height })
+        .catch(error => console.error('Failed to size settings:', error));
+}
+
+window.__measureSettingsSize = scheduleSettingsSize;
 
 // Sidebar navigation items with SVG icons
 function getSidebarItems() {
@@ -602,20 +651,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     initializeUI();
     await loadSettings(settings);
     initializeCustomSelects();
-    if (/Mac/i.test(navigator.platform)) {
-        // Report from the initialized page itself: an eval sent while WebKit
-        // is navigating may run in the previous document and be discarded.
-        const reportSize = () => {
-            const rect = document.body.getBoundingClientRect();
-            if (rect.width > 0 && rect.height > 0) {
-                invoke('update_settings_size', {
-                    width: Math.ceil(rect.width), height: Math.ceil(rect.height)
-                }).catch(error => console.error('Failed to size settings:', error));
-            }
-        };
-        reportSize();
-    }
+    await document.fonts.ready;
+    scheduleSettingsSize();
+    // Provider and language choices can change which fields are displayed.
+    document.addEventListener('change', scheduleSettingsSize);
+    window.addEventListener('resize', scheduleSettingsSize);
     await checkForUpdates();
+    scheduleSettingsSize();
     
     // Listen for toggle-view events (from keyboard shortcut) to sync compact mode toggle
     const { listen } = window.__TAURI__?.event || {};

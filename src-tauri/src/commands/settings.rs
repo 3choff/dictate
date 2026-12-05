@@ -413,24 +413,7 @@ pub async fn open_settings_window(app: AppHandle) -> Result<(), String> {
         }
 
         // Window exists but is hidden: run measurement script and let update_settings_size position and show it
-        let _ = window.eval(r#"
-            (function(){
-              const send = () => {
-                const r = document.body.getBoundingClientRect();
-                const payload = { width: Math.ceil(r.width), height: Math.ceil(r.height) };
-                try {
-                  if (window.__TAURI__ && window.__TAURI__.core && typeof window.__TAURI__.core.invoke === 'function') {
-                    window.__TAURI__.core.invoke('update_settings_size', payload);
-                  }
-                } catch (e) {}
-              };
-              if (document.readyState === 'loading') {
-                document.addEventListener('DOMContentLoaded', () => requestAnimationFrame(send), { once: true });
-              } else {
-                requestAnimationFrame(send);
-              }
-            })();
-        "#);
+        let _ = window.eval("window.__measureSettingsSize?.();");
         return Ok(());
     }
     
@@ -504,33 +487,24 @@ pub async fn open_settings_window(app: AppHandle) -> Result<(), String> {
 
     #[cfg(target_os = "macos")]
     {
+        let window = settings_window.clone();
+        let dark = get_settings_sync(&app)?.dark_mode_enabled;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        app.run_on_main_thread(move || {
+            let result = crate::services::macos::set_settings_appearance(&window, dark).and_then(|_| window_vibrancy::apply_vibrancy(
+                &window,
+                window_vibrancy::NSVisualEffectMaterial::Popover,
+                Some(window_vibrancy::NSVisualEffectState::Active),
+                Some(14.0),
+            ).map_err(|error| error.to_string()));
+            let _ = tx.send(result);
+        }).map_err(|error| error.to_string())?;
+        rx.await.map_err(|error| error.to_string())??;
         settings_window.show().map_err(|error| error.to_string())?;
         settings_window.set_focus().map_err(|error| error.to_string())?;
     }
 
-    // Inject JS into the settings webview to measure content size and invoke Rust command
-    let _ = settings_window.eval(r#"
-        (function(){
-          const send = () => {
-            const r = document.body.getBoundingClientRect();
-            const payload = { width: Math.ceil(r.width), height: Math.ceil(r.height) };
-            try {
-              if (window.__TAURI__ && window.__TAURI__.core && typeof window.__TAURI__.core.invoke === 'function') {
-                window.__TAURI__.core.invoke('update_settings_size', payload);
-              }
-            } catch (e) {}
-          };
-          if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', () => requestAnimationFrame(send), { once: true });
-          } else {
-            requestAnimationFrame(send);
-          }
-          try {
-            const ro = new ResizeObserver(() => requestAnimationFrame(send));
-            ro.observe(document.body);
-          } catch (e) {}
-        })();
-    "#);
+    // The initialized page measures all sections after settings and fonts load.
 
     Ok(())
 }
@@ -629,6 +603,9 @@ pub async fn exit_app(app: AppHandle, quit_state: tauri::State<'_, QuitState>) -
 
 #[tauri::command]
 pub async fn update_settings_size(app: AppHandle, width: f64, height: f64) -> Result<(), String> {
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return Err("Invalid settings dimensions".into());
+    }
     // Safety: if settings window is gone, nothing to do
     let Some(settings_wnd) = app.get_webview_window("settings") else { return Ok(()); };
 
@@ -640,8 +617,8 @@ pub async fn update_settings_size(app: AppHandle, width: f64, height: f64) -> Re
         .ok_or("No monitor found")?;
 
     // Work area bounds (physical pixels)
-    let work_area = monitor.size();
-    let monitor_pos = monitor.position();
+    let work_area = &monitor.work_area().size;
+    let monitor_pos = &monitor.work_area().position;
     let work_x = monitor_pos.x as f64;
     let work_y = monitor_pos.y as f64;
     let work_right = work_x + work_area.width as f64;
@@ -655,6 +632,8 @@ pub async fn update_settings_size(app: AppHandle, width: f64, height: f64) -> Re
 
     // Convert logical -> physical for positioning math
     let scale = monitor.scale_factor();
+    let width = width.min(work_area.width as f64 / scale);
+    let height = height.min((work_area.height as f64 / scale - 20.0).max(1.0));
     let settings_w_px = width * scale;
     let settings_h_px = height * scale;
 
@@ -670,15 +649,20 @@ pub async fn update_settings_size(app: AppHandle, width: f64, height: f64) -> Re
     );
 
     // Apply content size (logical) and move (physical)
-    settings_wnd
-        .set_size(tauri::Size::Logical(tauri::LogicalSize { width, height }))
-        .map_err(|e| e.to_string())?;
-    settings_wnd
+    let target_size = tauri::LogicalSize { width, height }.to_physical::<u32>(scale);
+    if settings_wnd.inner_size().map_err(|e| e.to_string())? != target_size {
+        settings_wnd.set_size(tauri::Size::Logical(tauri::LogicalSize { width, height }))
+            .map_err(|e| e.to_string())?;
+    }
+    // Reposition on reopen, but keep a dragged visible window where it is.
+    if !settings_wnd.is_visible().map_err(|e| e.to_string())? {
+        settings_wnd
         .set_position(tauri::Position::Physical(tauri::PhysicalPosition {
             x: new_x as i32,
             y: new_y as i32,
         }))
         .map_err(|e| e.to_string())?;
+    }
 
     // Show (and focus) the window once we have applied the real size
     if !settings_wnd.is_visible().map_err(|e| e.to_string())? {
@@ -690,6 +674,37 @@ pub async fn update_settings_size(app: AppHandle, width: f64, height: f64) -> Re
 }
 
 const DEFAULT_MAIN_WINDOW_WIDTH: f64 = 145.0;
+
+/// Follow the animated web surface inside its transparent native host.
+#[tauri::command]
+pub async fn update_main_material_bounds(window: tauri::WebviewWindow, x: f64, y: f64, width: f64, height: f64, radius: f64, shown: Option<bool>) -> Result<(), String> {
+    if !["main", "tray_menu", "transcript_overlay"].contains(&window.label()) || ![x, y, width, height, radius].iter().all(|v| v.is_finite()) || width <= 0.0 || height <= 0.0 || radius < 0.0 {
+        return Err("Invalid main material bounds".into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let native_window = window.clone();
+        window.run_on_main_thread(move || unsafe {
+            use tauri_nspanel::objc2_app_kit::{NSView, NSAutoresizingMaskOptions};
+            use tauri_nspanel::objc2::msg_send;
+            if let Ok(pointer) = native_window.ns_view() {
+                let view = &*(pointer as *const NSView);
+                if let Some(effect) = view.viewWithTag(91376254) {
+                    effect.setHidden(shown == Some(false));
+                    effect.setAutoresizingMask(NSAutoresizingMaskOptions::empty());
+                    let mut frame = effect.frame();
+                    frame.origin.x = x;
+                    frame.origin.y = if view.isFlipped() { y } else { view.bounds().size.height - y - height };
+                    frame.size.width = width;
+                    frame.size.height = height;
+                    effect.setFrame(frame);
+                    let _: () = msg_send![&*effect, setCornerRadius: radius];
+                }
+            }
+        }).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
 
 /// Native cursor coordinates for the nonactivating macOS dictation panel.
 /// WebKit hover events alone are unreliable while another app is active.
@@ -918,6 +933,8 @@ pub async fn reregister_shortcuts(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn apply_theme(app: AppHandle, theme: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let main_dark = theme == "dark";
     let script = format!(
         "document.documentElement.setAttribute('data-theme', '{}');",
         theme
@@ -925,14 +942,38 @@ pub async fn apply_theme(app: AppHandle, theme: String) -> Result<(), String> {
 
     if let Some(main_window) = app.get_webview_window("main") {
         let _ = main_window.eval(&script);
+        #[cfg(target_os = "macos")]
+        app.run_on_main_thread(move || {
+            let _ = crate::services::macos::set_settings_appearance(&main_window, main_dark);
+        }).map_err(|error| error.to_string())?;
     }
 
     if let Some(settings_window) = app.get_webview_window("settings") {
         let _ = settings_window.eval(&script);
+        #[cfg(target_os = "macos")]
+        {
+            let dark = theme == "dark";
+            app.run_on_main_thread(move || {
+                if let Err(error) = crate::services::macos::set_settings_appearance(&settings_window, dark) {
+                    eprintln!("Failed to update Settings material appearance: {}", error);
+                }
+            }).map_err(|error| error.to_string())?;
+        }
     }
 
     if let Some(tray_menu_window) = app.get_webview_window("tray_menu") {
         let _ = tray_menu_window.eval(&script);
+    }
+
+    #[cfg(target_os = "macos")]
+    for label in ["tray_menu", "transcript_overlay"] {
+        if let Some(window) = app.get_webview_window(label) {
+            let _ = window.eval(&script);
+            let dark = theme == "dark";
+            app.run_on_main_thread(move || {
+                let _ = crate::services::macos::set_settings_appearance(&window, dark);
+            }).map_err(|error| error.to_string())?;
+        }
     }
 
     Ok(())
@@ -1058,8 +1099,10 @@ pub async fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<(), 
 // ============================================================================
 
 /// Logical overlay dimensions (in CSS pixels)
-const OVERLAY_WIDTH: f64 = 800.0;
-const OVERLAY_HEIGHT: f64 = 120.0;
+// 480px text bubble, four 22.4px lines, 16px inner padding,
+// and 12px transparent margins on each side (rounded up for DPI).
+const OVERLAY_WIDTH: f64 = 504.0;
+const OVERLAY_HEIGHT: f64 = 132.0;
 
 /// Gap between the cursor/caret edge and the overlay window (in physical pixels)
 const OVERLAY_GAP: i32 = 20;
@@ -1174,12 +1217,26 @@ fn get_overlay_target_position(app: &AppHandle, monitor: &tauri::Monitor, overla
         OVERLAY_WIDTH * monitor.scale_factor(), OVERLAY_HEIGHT * monitor.scale_factor()
     );
     
-    let mon_x = monitor.position().x as f64;
-    let mon_y = monitor.position().y as f64;
-    let mon_w = monitor.size().width as f64;
-    let mon_h = monitor.size().height as f64;
-    let mon_right = mon_x + mon_w;
-    let mon_bottom = mon_y + mon_h;
+    #[cfg(not(target_os = "macos"))]
+    let (mon_x, mon_y, mon_right, mon_bottom) = (
+        monitor.position().x as f64,
+        monitor.position().y as f64,
+        monitor.position().x as f64 + monitor.size().width as f64,
+        monitor.position().y as f64 + monitor.size().height as f64,
+    );
+    #[cfg(target_os = "macos")]
+    let (mon_x, mon_y, mon_right, mon_bottom) = {
+        // The full display includes the Dock and menu bar. Reserve the whole
+        // four-line host inside the usable area so upward growth stays visible.
+        let area = monitor.work_area();
+        let margin = 8.0 * monitor.scale_factor();
+        (
+            area.position.x as f64 + margin,
+            area.position.y as f64 + margin,
+            area.position.x as f64 + area.size.width as f64 - margin,
+            area.position.y as f64 + area.size.height as f64 - margin,
+        )
+    };
 
     // Anchor X with a small left inset so text aligns naturally
     let anchor_x = anchor.x as f64 - OVERLAY_LEFT_INSET;
@@ -1215,8 +1272,8 @@ fn get_overlay_target_position(app: &AppHandle, monitor: &tauri::Monitor, overla
     }
 
     // Final fallback: clamp to monitor bounds
-    let final_x = anchor_x.max(mon_x).min(mon_right - overlay_phys_width);
-    let final_y = y_below.max(mon_y).min(mon_bottom - overlay_phys_height);
+    let final_x = anchor_x.max(mon_x).min((mon_right - overlay_phys_width).max(mon_x));
+    let final_y = y_below.max(mon_y).min((mon_bottom - overlay_phys_height).max(mon_y));
     (final_x as i32, final_y as i32)
 }
 
@@ -1280,10 +1337,29 @@ async fn open_transcript_overlay_impl(app: AppHandle, show: bool) -> Result<(), 
     #[cfg(target_os = "macos")]
     {
         let window = overlay.clone();
+        let dark = get_settings_sync(&app)?.dark_mode_enabled;
         let (tx, rx) = tokio::sync::oneshot::channel();
         app.run_on_main_thread(move || {
-            let _ = tx.send(crate::services::macos::configure_dictation_window(&window)
-                .map_err(|error| error.to_string()));
+            let result = crate::services::macos::configure_dictation_window(&window)
+                .map_err(|error| error.to_string())
+                .and_then(|_| crate::services::macos::set_settings_appearance(&window, dark))
+                .and_then(|_| window_vibrancy::apply_vibrancy(&window,
+                    window_vibrancy::NSVisualEffectMaterial::Popover,
+                    Some(window_vibrancy::NSVisualEffectState::Active), Some(12.0))
+                    .map_err(|error| error.to_string()));
+            // Preparation happens at startup, before there is any transcript.
+            // Do not expose the full transparent host as a frosted rectangle.
+            if result.is_ok() {
+                unsafe {
+                    if let Ok(pointer) = window.ns_view() {
+                        let view = &*(pointer as *const tauri_nspanel::objc2_app_kit::NSView);
+                        if let Some(effect) = view.viewWithTag(91376254) {
+                            effect.setHidden(true);
+                        }
+                    }
+                }
+            }
+            let _ = tx.send(result);
         }).map_err(|error| error.to_string())?;
         rx.await.map_err(|error| error.to_string())??;
         overlay.set_ignore_cursor_events(true).map_err(|error| error.to_string())?;

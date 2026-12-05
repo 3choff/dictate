@@ -48,6 +48,14 @@ this app's transcription is not necessarily local.
 
 ## Platform behavior
 
+- Settings, the main window, transcript bubble, and shared context menu use
+  native Popover vibrancy on macOS. Rounded native material bounds follow the
+  compact handle/pill and transcript bubble; Windows keeps its existing surface.
+- Settings measures all sections after loading settings and fonts, sizing to the
+  tallest section within the monitor's usable work area.
+- The shared transcript overlay initially grows in width to 480 logical pixels,
+  then locks its width and grows upward to four lines. Further text scrolls to
+  the bottom with a top-edge fade. macOS placement avoids the Dock and menu bar.
 - The main window and transcript overlay use nonactivating native panels, so
   they can appear above another app without taking its keyboard focus.
 - The transcript overlay ignores mouse clicks and queries the focused text caret

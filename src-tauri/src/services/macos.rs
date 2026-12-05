@@ -265,6 +265,19 @@ pub fn configure_dictation_window(window: &tauri::WebviewWindow) -> tauri::Resul
     Ok(())
 }
 
+/// Keep the Settings material consistent with the app's own theme selector,
+/// independently of the system appearance and other native windows.
+pub fn set_settings_appearance(window: &tauri::WebviewWindow, dark: bool) -> Result<(), String> {
+    use tauri_nspanel::objc2_app_kit::{NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSWindow};
+    let pointer = window.ns_window().map_err(|error| error.to_string())?;
+    unsafe {
+        let native = &*(pointer as *const NSWindow);
+        let appearance = NSAppearance::appearanceNamed(if dark { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua });
+        native.setAppearance(appearance.as_deref());
+    }
+    Ok(())
+}
+
 /// Display a native panel without making it key or activating this app.
 /// Tauri's generic show() calls makeKeyAndOrderFront on this runtime version.
 pub async fn show_panel_without_focus(window: &tauri::WebviewWindow) -> Result<(), String> {
