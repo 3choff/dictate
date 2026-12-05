@@ -18,6 +18,10 @@ const { invoke } = window.__TAURI__?.core || {};
 const { listen } = window.__TAURI__?.event || {};
 const { getCurrentWindow } = window.__TAURI__?.window || {};
 
+listen('gemini-dictation-warning', event => {
+    showTemporaryTooltip(micButton, String(event.payload), 10000);
+});
+
 let isRecording = false;
 
 // Unified audio capture manager
@@ -658,6 +662,7 @@ async function toggleRecording() {
 
 async function startRecording() {
     try {
+        await invoke('ensure_input_permission');
         // Cancel any scheduled microphone release
         if (micReleaseTimer) {
             clearTimeout(micReleaseTimer);
@@ -735,6 +740,9 @@ async function startRecording() {
     } catch (error) {
         console.error('Error starting recording:', error);
         currentSession = null;
+        if (/Mac/i.test(navigator.platform)) {
+            showTemporaryTooltip(micButton, String(error), 10000);
+        }
         throw error;
     }
 }
@@ -851,6 +859,7 @@ const COMPACT_COLLAPSE_DELAY_MS = 250;
 let compactCollapseTimer = null;
 let compactPointerInside = false;
 let mainContextMenuOpen = false;
+const usesNativeCompactHover = /Mac/i.test(navigator.platform);
 
 function setMainContextMenuOpen(open) {
     mainContextMenuOpen = open;
@@ -900,6 +909,7 @@ function scheduleCompactWindowCollapse() {
 }
 
 mainContainer?.addEventListener('pointerenter', (event) => {
+    if (usesNativeCompactHover && isCompactMode()) return;
     // In idle mode the dedicated handle listener below is the only wake target.
     if (isCompactMode() && document.body.classList.contains(COMPACT_IDLE_CLASS)) {
         return;
@@ -909,6 +919,7 @@ mainContainer?.addEventListener('pointerenter', (event) => {
 });
 
 compactHandle?.addEventListener('pointerenter', () => {
+    if (usesNativeCompactHover) return;
     if (!isCompactMode() || !document.body.classList.contains(COMPACT_IDLE_CLASS)) {
         return;
     }
@@ -918,9 +929,51 @@ compactHandle?.addEventListener('pointerenter', () => {
 });
 
 mainContainer?.addEventListener('pointerleave', () => {
+    if (usesNativeCompactHover && isCompactMode()) return;
     compactPointerInside = false;
     scheduleCompactWindowCollapse();
 });
+
+// An unfocused macOS panel may not get WebKit pointer-enter/leave events.
+// Compare native cursor coordinates with CSS bounds (both in logical pixels)
+// without activating the app. Keep the existing Windows event path unchanged.
+if (usesNativeCompactHover) {
+    let pointerCheckPending = false;
+    setInterval(async () => {
+        if (!isCompactMode() || pointerCheckPending) return;
+        pointerCheckPending = true;
+        try {
+            const pointer = await invoke('compact_pointer_position');
+            const idle = document.body.classList.contains(COMPACT_IDLE_CLASS);
+            const host = mainContainer?.getBoundingClientRect();
+            // Hit-test the final centered shapes, never the animated handle's
+            // intermediate size. A collapsing pill must not immediately wake
+            // itself because the cursor is inside its disappearing shoulders.
+            const width = idle ? 50 : 175;
+            const height = idle ? 6 : 35;
+            const bounds = host ? {
+                left: host.left + (host.width - width) / 2,
+                right: host.left + (host.width + width) / 2,
+                top: host.top + (host.height - height) / 2,
+                bottom: host.top + (host.height + height) / 2
+            } : null;
+            const inside = Boolean(pointer && bounds
+                && pointer.x >= bounds.left && pointer.x <= bounds.right
+                && pointer.y >= bounds.top && pointer.y <= bounds.bottom);
+            if (inside !== compactPointerInside) {
+                compactPointerInside = inside;
+                if (inside) expandCompactWindow();
+                else scheduleCompactWindowCollapse();
+            } else if (inside && document.body.classList.contains(COMPACT_IDLE_CLASS)) {
+                expandCompactWindow();
+            }
+        } catch (error) {
+            console.warn('[COMPACT] Native pointer check failed:', error);
+        } finally {
+            pointerCheckPending = false;
+        }
+    }, 75);
+}
 
 const compactActivityObserver = new MutationObserver(() => {
     if (!isCompactMode()) {

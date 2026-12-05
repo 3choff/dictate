@@ -2,6 +2,7 @@
 
 The repository supports development on either host. macOS support is still being
 improved; editing on a Mac does not establish that every feature works there.
+See [macOS development](MACOS.md) for setup, permissions, and manual validation.
 
 ## File conventions
 

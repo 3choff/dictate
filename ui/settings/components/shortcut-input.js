@@ -72,7 +72,7 @@ export class ShortcutInput {
             // Need at least modifier + key
             if (parts.length >= 2) {
                 capturedShortcut = parts.join('+');
-                input.value = capturedShortcut;
+                input.value = this.formatShortcut(capturedShortcut);
             }
         });
         
@@ -121,7 +121,7 @@ export class ShortcutInput {
         `;
         restoreBtn.title = 'Restore to default';
         restoreBtn.addEventListener('click', () => {
-            input.value = this.defaultValue;
+            input.value = this.formatShortcut(this.defaultValue);
             if (this.changeCallback) {
                 this.changeCallback(this.defaultValue);
             }
@@ -166,14 +166,21 @@ export class ShortcutInput {
         return null;
     }
 
+    formatShortcut(value) {
+        if (!/Mac/i.test(navigator.platform)) return value;
+        return value.split('+').map(key => key === 'Meta' ? 'Cmd' : key).join('+');
+    }
+
     getValue() {
-        return document.getElementById(this.id)?.value || '';
+        const value = document.getElementById(this.id)?.value || '';
+        // Display names must not change the format stored or sent to Tauri.
+        return value.split('+').map(key => key === 'Cmd' ? 'Meta' : key).join('+');
     }
 
     setValue(value) {
         const input = document.getElementById(this.id);
         if (input) {
-            input.value = value;
+            input.value = this.formatShortcut(value);
         }
     }
 

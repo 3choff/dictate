@@ -128,10 +128,11 @@ pub fn register_shortcuts(app: &AppHandle) {
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+#[cfg(not(target_os = "macos"))]
 use enigo::{Enigo, Settings as EnigoSettings};
 
 pub struct QuitState(pub AtomicBool);
-pub struct EnigoState(pub Mutex<Enigo>);
+pub struct EnigoState(pub Mutex<services::platform::NativeInput>);
 
 fn tray_labels(lang: &str, main_visible: bool) -> (&'static str, &'static str, &'static str) {
     let (quit, settings, show, hide) = match lang {
@@ -239,7 +240,24 @@ fn show_app_menu(app: &AppHandle, position: tauri::PhysicalPosition<f64>) {
             )
             .unwrap_or((0, 0, i32::MAX, i32::MAX))
         }
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(target_os = "macos")]
+        {
+            // Use the monitor containing the click, including displays whose
+            // origin is negative. Windows retains its native work-area path.
+            let monitor = tray_menu_wnd.monitor_from_point(anchor_x, anchor_y)
+                .ok().flatten().or_else(|| tray_menu_wnd.primary_monitor().ok().flatten());
+            match monitor {
+                Some(monitor) => {
+                    let work_area = monitor.work_area();
+                    let position = &work_area.position;
+                    let size = &work_area.size;
+                    (position.x, position.y, position.x.saturating_add(size.width as i32),
+                        position.y.saturating_add(size.height as i32))
+                }
+                None => (0, 0, i32::MAX, i32::MAX),
+            }
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         {
             (0, 0, i32::MAX, i32::MAX)
         }
@@ -374,7 +392,10 @@ fn show_main_context_menu(app: AppHandle, window: tauri::WebviewWindow) -> Resul
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.plugin(tauri_nspanel::init());
+    builder
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
@@ -385,15 +406,38 @@ pub fn run() {
         .manage(StreamingState::default())
         .manage(commands::settings::ReleaseState::default())
         .manage(QuitState(AtomicBool::new(false)))
-        .manage(EnigoState(Mutex::new(Enigo::new(&EnigoSettings::default()).expect("Failed to init Enigo"))))
         .manage(commands::settings::TrayMenuAnchorState(Mutex::new(None)))
         .manage(commands::settings::TrayMenuSizeState(Mutex::new(None)))
         .setup(|app| {
+            // AppKit-backed input initialization belongs on the main thread.
+            #[cfg(not(target_os = "macos"))]
+            app.manage(EnigoState(Mutex::new(Enigo::new(&EnigoSettings::default())?)));
+            #[cfg(target_os = "macos")]
+            app.manage(EnigoState(Mutex::new(services::macos::MacInput::new(app.handle().clone()))));
+            #[cfg(target_os = "macos")]
+            {
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+                if let Some(window) = app.get_webview_window("main") {
+                    services::macos::configure_dictation_window(&window)?;
+                }
+            }
             // Initialize VAD session manager
             let vad_manager = vad::VadSessionManager::new(app.handle().clone());
             app.manage(vad_manager);
             
             // Register global shortcuts from settings
+            // Wry activates NSApplication when creating a macOS WebView, even
+            // when hidden. Create the overlay at launch rather than while the
+            // user is editing in another app; later shows only order the panel.
+            #[cfg(target_os = "macos")]
+            {
+                let app_handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(error) = commands::settings::prepare_transcript_overlay(app_handle).await {
+                        eprintln!("Failed to prepare transcript overlay: {}", error);
+                    }
+                });
+            }
             register_shortcuts(app.handle());
 
             // Pre-create tray menu window (hidden) so it's ready for first right-click
@@ -437,7 +481,7 @@ pub fn run() {
             }
 
             TrayIconBuilder::new()
-                .icon(app.default_window_icon().unwrap().clone())
+                .icon(tauri::image::Image::from_bytes(include_bytes!("../../assets/icons/icon.ico"))?)
                 .tooltip("Dictate")
                 .show_menu_on_left_click(false)
                 .on_tray_icon_event(|tray, event| {
@@ -599,6 +643,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::transcribe_audio_segment,
             commands::insert_text,
+            commands::ensure_input_permission,
+            commands::compact_pointer_position,
             commands::select_all_text,
             commands::copy_selected_text,
             commands::clear_clipboard,

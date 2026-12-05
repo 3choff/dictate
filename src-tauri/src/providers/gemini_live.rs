@@ -7,9 +7,97 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 // Gemini Live Event Parsing
 // ============================================================================
 
+#[derive(Default)]
+struct GeminiTrace {
+    sequence: usize,
+    previous_final: Option<String>,
+}
+
+impl GeminiTrace {
+    fn observe(&mut self, data: &[u8]) {
+        if !trace_enabled() { return; }
+        let Ok(value) = serde_json::from_slice::<serde_json::Value>(data) else { return; };
+        self.sequence += 1;
+        let Some(content) = value.get("serverContent") else {
+            eprintln!("[Gemini Live trace] event={} setup_complete={} server_error={}",
+                self.sequence, value.get("setupComplete").is_some(), value.get("error").is_some());
+            return;
+        };
+        if parse_gemini_live_message(data).is_none() {
+            let fields = content.as_object().map(|object| object.keys().cloned().collect::<Vec<_>>()).unwrap_or_default();
+            eprintln!("[Gemini Live trace] content_fields={:?}", fields);
+        }
+        let input = content.get("inputTranscription").and_then(|item| item.get("text")).and_then(|item| item.as_str());
+        let interim = content.get("interimInputTranscription").and_then(|item| item.get("text")).and_then(|item| item.as_str());
+        let model = content.get("modelTurn").and_then(|item| item.get("parts")).and_then(|item| item.as_array())
+            .map(|parts| parts.iter().filter_map(|part| part.get("text").and_then(|text| text.as_str())).collect::<String>());
+        let chosen = parse_gemini_live_message(data);
+        let (kind, final_text) = match &chosen {
+            Some(GeminiLiveEvent::Final(text)) => ("final", Some(text.as_str())),
+            Some(GeminiLiveEvent::Interim(_)) => ("interim", None),
+            None => ("none", None),
+        };
+        let (duplicate, extends_previous) = match (self.previous_final.as_deref(), final_text) {
+            (Some(previous), Some(current)) => (current == previous, !previous.is_empty() && current.starts_with(previous)),
+            _ => (false, false),
+        };
+        let common_prefix_chars = match (self.previous_final.as_deref(), final_text) {
+            (Some(previous), Some(current)) => previous.chars().zip(current.chars()).take_while(|(a, b)| a == b).count(),
+            _ => 0,
+        };
+        eprintln!("[Gemini Live trace] event={} selected={} input_chars={} interim_chars={} model_chars={} turn_complete={} input_finished={:?} duplicate_final={} extends_previous_final={} common_prefix_chars={}",
+            self.sequence, kind, input.map(|text| text.chars().count()).unwrap_or(0),
+            interim.map(|text| text.chars().count()).unwrap_or(0),
+            model.as_ref().map(|text| text.chars().count()).unwrap_or(0),
+            content.get("turnComplete").and_then(|flag| flag.as_bool()).unwrap_or(false),
+            content.get("inputTranscription").and_then(|item| item.get("finished")).and_then(|flag| flag.as_bool()),
+            duplicate, extends_previous, common_prefix_chars);
+        if let Some(text) = final_text { self.previous_final = Some(text.to_owned()); }
+    }
+}
+
+pub(crate) fn trace_enabled() -> bool {
+    cfg!(debug_assertions) || std::env::var("DICTATE_GEMINI_TRACE").as_deref() == Ok("1")
+}
+
 enum GeminiLiveEvent {
     Interim(String),
     Final(String),
+}
+
+/// Keep the last spoken hypothesis with its final result. SMART may consume
+/// editing words and return an unchanged/revised cumulative draft instead.
+pub struct GeminiFinal {
+    pub text: String,
+    pub last_interim: Option<String>,
+    pub command_candidate: Option<String>,
+}
+
+fn starts_utterance(data: &[u8]) -> bool {
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(data) else { return false; };
+    value.pointer("/voiceActivity/voiceActivityType").and_then(|value| value.as_str()) == Some("ACTIVITY_START")
+        || value.pointer("/voiceActivityDetectionSignal/vadSignalType").and_then(|value| value.as_str()) == Some("VAD_SIGNAL_TYPE_SOS")
+}
+
+fn remember_command(candidate: &mut Option<String>, text: &str, commands: &crate::voice_commands::VoiceCommands) {
+    if let Some(phrase) = commands.reconstruct_command(text).filter(|phrase|
+        crate::voice_commands::process_voice_commands(phrase, commands).had_key_action) {
+        *candidate = Some(phrase);
+    } else if !commands.is_command_prefix(text) {
+        // A longer non-command sentence supersedes an earlier partial match.
+        *candidate = None;
+    }
+}
+
+fn completed_without_text(data: &[u8]) -> bool {
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(data) else { return false; };
+    let Some(content) = value.get("serverContent") else { return false; };
+    content.get("turnComplete").and_then(|value| value.as_bool()) == Some(true)
+        || content.pointer("/interimInputTranscription/finished").and_then(|value| value.as_bool()) == Some(true)
+        || content.get("inputTranscription").filter(|value| value.is_object()).map(|input| {
+            input.get("text").is_none()
+                && input.get("finished").and_then(|value| value.as_bool()) != Some(false)
+        }).unwrap_or(false)
 }
 
 fn parse_gemini_live_message(data: &[u8]) -> Option<GeminiLiveEvent> {
@@ -21,9 +109,7 @@ fn parse_gemini_live_message(data: &[u8]) -> Option<GeminiLiveEvent> {
         if let Some(input_transcription) = server_content.get("inputTranscription") {
             if let Some(final_text) = input_transcription.get("text").and_then(|t| t.as_str()) {
                 let trimmed = final_text.trim();
-                if !trimmed.is_empty() {
-                    return Some(GeminiLiveEvent::Final(trimmed.to_string()));
-                }
+                return Some(GeminiLiveEvent::Final(trimmed.to_string()));
             }
         }
         
@@ -69,11 +155,11 @@ fn parse_gemini_live_message(data: &[u8]) -> Option<GeminiLiveEvent> {
 /// Connects to Gemini BidiGenerateContent WebSocket and returns channels for audio and transcription
 pub async fn start_streaming(
     api_key: String,
-    _language: Option<String>,
+    language: Option<String>,
     smart_transcription: Option<bool>,
 ) -> Result<(
     tokio::sync::mpsc::Sender<Vec<u8>>,
-    tokio::sync::mpsc::Receiver<String>,
+    tokio::sync::mpsc::Receiver<GeminiFinal>,
     tokio::sync::mpsc::Receiver<String>,
 ), Box<dyn std::error::Error + Send + Sync>> {
     
@@ -93,6 +179,10 @@ pub async fn start_streaming(
         "VERBATIM"
     };
 
+    if trace_enabled() {
+        eprintln!("[Gemini Live trace] setup mode={} endpointing=server insertion=append", mode);
+    }
+
     // Send initial setup message to initialize the session
     let setup_msg = serde_json::json!({
         "setup": {
@@ -110,7 +200,7 @@ pub async fn start_streaming(
     
     // Create channels for communication
     let (audio_tx, mut audio_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(100);
-    let (transcript_tx, transcript_rx) = tokio::sync::mpsc::channel::<String>(100);
+    let (transcript_tx, transcript_rx) = tokio::sync::mpsc::channel::<GeminiFinal>(100);
     let (partial_tx, partial_rx) = tokio::sync::mpsc::channel::<String>(100);
     
     // Spawn task to send audio chunks to Gemini Live
@@ -147,30 +237,84 @@ pub async fn start_streaming(
     let partial_tx_clone = partial_tx.clone();
     
     tokio::spawn(async move {
+        let mut trace = GeminiTrace::default();
+        let mut last_interim = None;
+        let mut last_final = String::new();
+        let commands = crate::voice_commands::VoiceCommands::new_with_language(language.as_deref().unwrap_or("en"));
+        let mut command_candidate = None;
         while let Some(msg) = read.next().await {
             match msg {
                 Ok(Message::Binary(bin)) => {
+                    trace.observe(&bin);
+                    if starts_utterance(&bin) {
+                        if command_candidate.is_some() {
+                            let _ = transcript_tx_clone.send(GeminiFinal {
+                                text: last_final.clone(), last_interim: last_interim.take(),
+                                command_candidate: command_candidate.take(),
+                            }).await;
+                        }
+                        last_interim = None;
+                    }
                     if let Some(event) = parse_gemini_live_message(&bin) {
                         match event {
                             GeminiLiveEvent::Interim(interim_text) => {
+                                remember_command(&mut command_candidate, &interim_text, &commands);
+                                last_interim = Some(interim_text.clone());
                                 let _ = partial_tx_clone.send(interim_text).await;
                             }
                             GeminiLiveEvent::Final(final_text) => {
-                                let _ = transcript_tx_clone.send(final_text).await;
+                                last_final = final_text.clone();
+                                let _ = transcript_tx_clone.send(GeminiFinal {
+                                    text: final_text, last_interim: last_interim.take(),
+                                    command_candidate: command_candidate.take(),
+                                }).await;
                             }
                         }
                     }
+                    if completed_without_text(&bin) && (last_interim.is_some() || command_candidate.is_some()) {
+                        // SMART may consume an editing command and omit its
+                        // empty final text. Keep the previous snapshot so the
+                        // consumer can run the pending local command once.
+                        if trace_enabled() { eprintln!("[Gemini Live trace] command-only completion"); }
+                        let _ = transcript_tx_clone.send(GeminiFinal {
+                            text: last_final.clone(), last_interim: last_interim.take(),
+                            command_candidate: command_candidate.take(),
+                        }).await;
+                    }
                 }
                 Ok(Message::Text(text)) => {
+                    trace.observe(text.as_bytes());
+                    if starts_utterance(text.as_bytes()) {
+                        if command_candidate.is_some() {
+                            let _ = transcript_tx_clone.send(GeminiFinal {
+                                text: last_final.clone(), last_interim: last_interim.take(),
+                                command_candidate: command_candidate.take(),
+                            }).await;
+                        }
+                        last_interim = None;
+                    }
                     if let Some(event) = parse_gemini_live_message(text.as_bytes()) {
                         match event {
                             GeminiLiveEvent::Interim(interim_text) => {
+                                remember_command(&mut command_candidate, &interim_text, &commands);
+                                last_interim = Some(interim_text.clone());
                                 let _ = partial_tx_clone.send(interim_text).await;
                             }
                             GeminiLiveEvent::Final(final_text) => {
-                                let _ = transcript_tx_clone.send(final_text).await;
+                                last_final = final_text.clone();
+                                let _ = transcript_tx_clone.send(GeminiFinal {
+                                    text: final_text, last_interim: last_interim.take(),
+                                    command_candidate: command_candidate.take(),
+                                }).await;
                             }
                         }
+                    }
+                    if completed_without_text(text.as_bytes()) && (last_interim.is_some() || command_candidate.is_some()) {
+                        if trace_enabled() { eprintln!("[Gemini Live trace] command-only completion"); }
+                        let _ = transcript_tx_clone.send(GeminiFinal {
+                            text: last_final.clone(), last_interim: last_interim.take(),
+                            command_candidate: command_candidate.take(),
+                        }).await;
                     }
                 }
                 Ok(Message::Close(_)) => {

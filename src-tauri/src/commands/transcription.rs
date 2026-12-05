@@ -197,12 +197,11 @@ async fn execute_command_action(action: &CommandAction, app: &AppHandle) -> Resu
                 .map_err(|e| e.to_string())
         }
         CommandAction::KeyCombo(modifier, key) => {
-            services::direct_typing::send_key_combo_native(modifier, key, app)
+            services::direct_typing::send_editing_combo(modifier, key, app)
                 .map_err(|e| e.to_string())
         }
         CommandAction::DeleteLastWord => {
-            // Send Ctrl+Backspace to delete last word
-            services::direct_typing::send_key_combo_native("control", "backspace", app)
+            services::direct_typing::send_key_combo_native("word-delete", "backspace", app)
                 .map_err(|e| e.to_string())
         }
         CommandAction::Rewrite => {

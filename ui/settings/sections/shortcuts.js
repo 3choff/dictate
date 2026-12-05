@@ -1,6 +1,9 @@
 import { ShortcutInput } from '../components/shortcut-input.js';
 import { i18n } from '../../shared/i18n.js';
 
+// Keep defaults in step with the backend; saved custom bindings are preserved.
+const defaultShortcut = key => `Ctrl+Shift+${key}`;
+
 /**
  * Keyboard Shortcuts settings section
  */
@@ -11,42 +14,42 @@ export class ShortcutsSection {
         this.toggleRecordingInput = new ShortcutInput(
             'shortcut-toggle-recording',
             i18n.t('shortcuts.toggleRecording'),
-            'Ctrl+Shift+D',
+            defaultShortcut('D'),
             i18n.t('shortcuts.tooltips.toggleRecording')
         );
         
         this.rewriteInput = new ShortcutInput(
             'shortcut-rewrite',
             i18n.t('shortcuts.rewrite'),
-            'Ctrl+Shift+R',
+            defaultShortcut('R'),
             i18n.t('shortcuts.tooltips.rewrite')
         );
         
         this.toggleViewInput = new ShortcutInput(
             'shortcut-toggle-view',
             i18n.t('shortcuts.toggleView'),
-            'Ctrl+Shift+V',
+            defaultShortcut('V'),
             i18n.t('shortcuts.tooltips.toggleView')
         );
         
         this.toggleSettingsInput = new ShortcutInput(
             'shortcut-toggle-settings',
             i18n.t('shortcuts.toggleSettings'),
-            'Ctrl+Shift+S',
+            defaultShortcut('S'),
             i18n.t('shortcuts.tooltips.toggleSettings')
         );
         
         this.toggleDebugInput = new ShortcutInput(
             'shortcut-toggle-debug',
             i18n.t('shortcuts.toggleDebug'),
-            'Ctrl+Shift+L',
+            defaultShortcut('L'),
             i18n.t('shortcuts.tooltips.toggleDebug')
         );
         
         this.closeAppInput = new ShortcutInput(
             'shortcut-close-app',
             i18n.t('shortcuts.closeApp'),
-            'Ctrl+Shift+X',
+            defaultShortcut('X'),
             i18n.t('shortcuts.tooltips.closeApp')
         );
     }

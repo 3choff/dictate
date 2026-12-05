@@ -10,6 +10,7 @@ export class AudioCaptureManager {
         this.mediaStream = null;
         this.sourceNode = null;
         this.workletNode = null;
+        this.silentOutput = null;
         this.audioWorkletLoaded = false;
         this.isActive = false;
         
@@ -76,6 +77,14 @@ export class AudioCaptureManager {
 
             // Connect: source → worklet (no destination to avoid feedback)
             this.sourceNode.connect(this.workletNode);
+            if (/Mac/i.test(navigator.platform)) {
+                // WebKit needs a destination-connected graph to keep pulling
+                // worklet frames. Zero gain prevents microphone feedback.
+                this.silentOutput = this.audioContext.createGain();
+                this.silentOutput.gain.value = 0;
+                this.workletNode.connect(this.silentOutput);
+                this.silentOutput.connect(this.audioContext.destination);
+            }
 
             this.isActive = true;
             console.log('[AudioCapture] Started successfully');
@@ -85,6 +94,9 @@ export class AudioCaptureManager {
         } catch (error) {
             console.error('[AudioCapture] Failed to start:', error);
             await this.cleanup();
+            if (/Mac/i.test(navigator.platform) && error?.name === 'NotAllowedError') {
+                throw new Error('Allow Dictate in System Settings → Privacy & Security → Microphone, then try again.');
+            }
             throw error;
         }
     }
@@ -99,6 +111,8 @@ export class AudioCaptureManager {
 
         try {
             // Disconnect audio nodes
+            this.silentOutput?.disconnect();
+            this.silentOutput = null;
             if (this.workletNode) {
                 this.workletNode.port.onmessage = null;
                 this.workletNode.disconnect();

@@ -15,8 +15,13 @@ pub async fn insert_text(
 
 #[tauri::command]
 pub async fn select_all_text(app_handle: AppHandle) -> Result<(), String> {
-    direct_typing::send_key_combo_native("control", "a", &app_handle)
-        .map_err(|e| format!("Failed to send Ctrl+A: {}", e))
+    direct_typing::send_key_combo_native("primary", "a", &app_handle)
+        .map_err(|e| format!("Failed to select all: {}", e))
+}
+
+#[tauri::command]
+pub fn ensure_input_permission() -> Result<(), String> {
+    crate::services::platform::ensure_accessibility()
 }
 
 #[tauri::command]

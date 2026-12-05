@@ -21,7 +21,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2.4", features = [] }
 
 [dependencies]
-tauri = { version = "2.8.5", features = ["devtools", "tray-icon", "image-ico"] }
+# macos-private-api is only used by Tauri on macOS (transparent windows).
+tauri = { version = "2.8.5", features = ["devtools", "tray-icon", "image-ico", "image-png", "macos-private-api"] }
 tauri-plugin-global-shortcut = "2.3.0"
 tauri-plugin-clipboard-manager = "2.3.0"
 tauri-plugin-opener = "2"
@@ -49,3 +50,8 @@ natural = "0.5.0"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_UI_Input_KeyboardAndMouse"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tauri-nspanel = { git = "https://github.com/ahkohd/tauri-nspanel", rev = "3ffa93ed14e0f8e857e43619b4157f2a685d35a4" }
+core-foundation = "0.10"
+core-graphics = "0.23"

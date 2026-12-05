@@ -729,11 +729,68 @@ pub async fn start_streaming_transcription(
             
             let voice_cmds_enabled = voice_commands_enabled.unwrap_or(true);
             tokio::spawn(async move {
-                while let Some(transcript) = transcript_rx.recv().await {
+                let mut final_sequence = 0usize;
+                let smart = smart_transcription.unwrap_or(true);
+                let mut previous_snapshot = String::new();
+                let mut resync_after_command = false;
+                while let Some(result) = transcript_rx.recv().await {
                     // Clear partial overlay when committed text arrives
                     if let Some(window) = app_clone.get_webview_window("main") {
                         let _ = window.emit("streaming-partial-clear", ());
                     }
+
+                    let received_chars = result.text.chars().count();
+                    let voice_commands = VoiceCommands::new_with_language(&voice_lang);
+                    let interim_command = if smart && voice_cmds_enabled {
+                        result.command_candidate.clone().or_else(|| result.last_interim.as_deref()
+                            .and_then(|text| voice_commands.reconstruct_command(text))
+                            .filter(|phrase| process_voice_commands(phrase, &voice_commands).had_key_action))
+                    } else { None };
+                    // Compare raw server snapshots BEFORE custom-word correction
+                    // or command removal, which changes string boundaries.
+                    let delta = if smart {
+                        result.text.strip_prefix(&previous_snapshot).map(str::to_owned)
+                    } else { Some(result.text.clone()) };
+                    // After an editing command the server can start a fresh
+                    // draft. Accept it only when it matches this utterance's
+                    // hypothesis, rather than assuming all revised text is new.
+                    let normalize = |text: &str| text.chars().filter(|ch| ch.is_alphanumeric())
+                        .flat_map(char::to_lowercase).collect::<String>();
+                    let is_fresh_utterance = resync_after_command && result.last_interim.as_deref()
+                        .map(|interim| !normalize(interim).is_empty() && normalize(interim) == normalize(&result.text))
+                        .unwrap_or(false);
+                    let raw_snapshot = result.text.clone();
+                    if smart { previous_snapshot = raw_snapshot; }
+                    let transcript = if let Some(command) = interim_command {
+                        // The final may contain no command words at all. Run the
+                        // exact standalone spoken command once through the same
+                        // local command pipeline used on Windows.
+                        resync_after_command = true;
+                        command
+                    } else if let Some(delta) = delta {
+                        if !delta.trim().is_empty() { resync_after_command = false; }
+                        delta.trim().to_owned()
+                    } else if is_fresh_utterance {
+                        resync_after_command = false;
+                        if providers::gemini_live::trace_enabled() {
+                            eprintln!("[Gemini Live flow] resynchronized after local command");
+                        }
+                        result.text.trim().to_owned()
+                    } else {
+                        // No verified incremental suffix: never paste a full
+                        // revised draft over/after the user's existing text.
+                        let message = "Gemini revised earlier text; this result was not inserted. Voice commands remain active and subsequent new text can continue.";
+                        eprintln!("[Gemini Live flow] {}", message);
+                        if let Some(window) = app_clone.get_webview_window("main") {
+                            let _ = window.emit("gemini-dictation-warning", message);
+                        }
+                        continue;
+                    };
+                    if providers::gemini_live::trace_enabled() {
+                        eprintln!("[Gemini Live delta] received_chars={} new_chars={} smart={}",
+                            received_chars, transcript.chars().count(), smart);
+                    }
+                    if transcript.is_empty() { continue; }
                     
                     // Apply word correction if custom words are configured
                     let corrected_transcript = if let Ok(settings) = crate::commands::settings::get_settings(app_clone.clone()).await {
@@ -746,10 +803,18 @@ pub async fn start_streaming_transcription(
                         transcript.clone()
                     };
                     
-                    // Process voice commands if enabled
+                    // Original shared flow: local commands in both SMART and VERBATIM.
                     if voice_cmds_enabled {
                         let voice_commands = VoiceCommands::new_with_language(&voice_lang);
                         let processed = process_voice_commands(&corrected_transcript, &voice_commands);
+                        if smart && processed.had_key_action { resync_after_command = true; }
+                        final_sequence += 1;
+                        if providers::gemini_live::trace_enabled() {
+                            eprintln!("[Gemini Live flow] final={} mode={} insertion={} received_chars={} actions={:?} remaining_chars={} punctuation_chars={}",
+                                final_sequence, if smart_transcription.unwrap_or(true) { "SMART" } else { "VERBATIM" },
+                                insertion_mode, transcript.chars().count(), processed.actions,
+                                processed.remaining_text.chars().count(), processed.processed_text.chars().count());
+                        }
                         
                         // Execute command actions
                         for action in &processed.actions {
@@ -885,7 +950,7 @@ async fn execute_streaming_command_action(action: &CommandAction, app: &AppHandl
                 .map_err(|e| e.to_string())
         }
         CommandAction::KeyCombo(modifier, key) => {
-            services::direct_typing::send_key_combo_native(modifier, key, app)
+            services::direct_typing::send_editing_combo(modifier, key, app)
                 .map_err(|e| e.to_string())
         }
         CommandAction::DeleteLastWord => {

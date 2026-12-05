@@ -602,6 +602,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     initializeUI();
     await loadSettings(settings);
     initializeCustomSelects();
+    if (/Mac/i.test(navigator.platform)) {
+        // Report from the initialized page itself: an eval sent while WebKit
+        // is navigating may run in the previous document and be discarded.
+        const reportSize = () => {
+            const rect = document.body.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0) {
+                invoke('update_settings_size', {
+                    width: Math.ceil(rect.width), height: Math.ceil(rect.height)
+                }).catch(error => console.error('Failed to size settings:', error));
+            }
+        };
+        reportSize();
+    }
     await checkForUpdates();
     
     // Listen for toggle-view events (from keyboard shortcut) to sync compact mode toggle

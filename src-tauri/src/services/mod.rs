@@ -3,5 +3,8 @@ pub mod clipboard_paste;
 pub mod direct_typing;
 pub mod windows_focus;
 pub mod word_correction;
+pub mod platform;
+#[cfg(target_os = "macos")]
+pub mod macos;
 
 

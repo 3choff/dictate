@@ -179,28 +179,32 @@ fn default_word_correction_enabled() -> bool {
     true // Default enabled if they have custom words (initially true for discovery)
 }
 
+fn default_shortcut(key: &str) -> String {
+    format!("Ctrl+Shift+{}", key)
+}
+
 fn default_toggle_recording() -> String {
-    "Ctrl+Shift+D".to_string()
+    default_shortcut("D")
 }
 
 fn default_toggle_debug() -> String {
-    "Ctrl+Shift+L".to_string()
+    default_shortcut("L")
 }
 
 fn default_toggle_view() -> String {
-    "Ctrl+Shift+V".to_string()
+    default_shortcut("V")
 }
 
 fn default_rewrite() -> String {
-    "Ctrl+Shift+R".to_string()
+    default_shortcut("R")
 }
 
 fn default_toggle_settings() -> String {
-    "Ctrl+Shift+S".to_string()
+    default_shortcut("S")
 }
 
 fn default_close_app() -> String {
-    "Ctrl+Shift+X".to_string()
+    default_shortcut("X")
 }
 
 fn default_keyboard_shortcuts() -> KeyboardShortcuts {
@@ -400,6 +404,14 @@ pub async fn open_settings_window(app: AppHandle) -> Result<(), String> {
             return Ok(());
         }
 
+        // Hidden WKWebViews can suspend animation frames. Showing Settings
+        // must not depend on the hidden page scheduling a measurement frame.
+        #[cfg(target_os = "macos")]
+        {
+            window.show().map_err(|error| error.to_string())?;
+            window.set_focus().map_err(|error| error.to_string())?;
+        }
+
         // Window exists but is hidden: run measurement script and let update_settings_size position and show it
         let _ = window.eval(r#"
             (function(){
@@ -471,7 +483,7 @@ pub async fn open_settings_window(app: AppHandle) -> Result<(), String> {
     let settings_window = tauri::WebviewWindowBuilder::new(
         &app,
         "settings",
-        tauri::WebviewUrl::App("../settings/index.html".into())
+        tauri::WebviewUrl::App("settings/index.html".into())
     )
     .title("Settings")
     .inner_size(SETTINGS_WIDTH, actual_settings_height)
@@ -489,6 +501,12 @@ pub async fn open_settings_window(app: AppHandle) -> Result<(), String> {
         x: position.0 as i32,
         y: position.1 as i32,
     })).map_err(|e| e.to_string())?;
+
+    #[cfg(target_os = "macos")]
+    {
+        settings_window.show().map_err(|error| error.to_string())?;
+        settings_window.set_focus().map_err(|error| error.to_string())?;
+    }
 
     // Inject JS into the settings webview to measure content size and invoke Rust command
     let _ = settings_window.eval(r#"
@@ -672,6 +690,28 @@ pub async fn update_settings_size(app: AppHandle, width: f64, height: f64) -> Re
 }
 
 const DEFAULT_MAIN_WINDOW_WIDTH: f64 = 145.0;
+
+/// Native cursor coordinates for the nonactivating macOS dictation panel.
+/// WebKit hover events alone are unreliable while another app is active.
+#[tauri::command]
+pub fn compact_pointer_position(window: tauri::WebviewWindow) -> Result<Option<tauri::LogicalPosition<f64>>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        if window.label() != "main" || !window.is_visible().map_err(|error| error.to_string())? {
+            return Ok(None);
+        }
+        let cursor = window.cursor_position().map_err(|error| error.to_string())?;
+        let origin = window.inner_position().map_err(|error| error.to_string())?;
+        let scale = window.scale_factor().map_err(|error| error.to_string())?;
+        Ok(Some(tauri::LogicalPosition::new(
+            (cursor.x - origin.x as f64) / scale,
+            (cursor.y - origin.y as f64) / scale,
+        )))
+    }
+    #[cfg(not(target_os = "macos"))]
+    { let _ = window; Ok(None) }
+}
+
 const DEFAULT_MAIN_WINDOW_HEIGHT: f64 = 90.0;
 // The transparent host is slightly larger than the visible 175x35 pill so its
 // spring overshoot is never clipped by the native WebView boundary.
@@ -1086,8 +1126,53 @@ fn get_overlay_anchor() -> OverlayAnchor {
 /// Smart placement algorithm that tries positions in priority order:
 /// 1. Below-Right (preferred)  2. Below-Left  3. Above-Right  4. Above-Left
 /// Falls back to clamped positioning if nothing fits perfectly.
-fn get_overlay_target_position(monitor: &tauri::Monitor, overlay_phys_width: f64, overlay_phys_height: f64) -> (i32, i32) {
+fn get_overlay_target_position(app: &AppHandle, monitor: &tauri::Monitor, overlay_phys_width: f64, overlay_phys_height: f64) -> (i32, i32) {
+    #[cfg(target_os = "macos")]
+    let _ = (overlay_phys_width, overlay_phys_height);
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
     let anchor = get_overlay_anchor();
+    #[cfg(target_os = "macos")]
+    let available_monitors = app.get_webview_window("main")
+        .and_then(|window| window.available_monitors().ok()).unwrap_or_default();
+    #[cfg(target_os = "macos")]
+    let caret = crate::services::macos::focused_caret_bounds();
+    #[cfg(target_os = "macos")]
+    let caret_monitor = caret.as_ref().and_then(|rect| available_monitors.iter().find(|m| {
+        let scale = m.scale_factor();
+        let x = m.position().x as f64 / scale;
+        let y = m.position().y as f64 / scale;
+        rect.origin.x >= x && rect.origin.x < x + m.size().width as f64 / scale
+            && rect.origin.y >= y && rect.origin.y < y + m.size().height as f64 / scale
+    }));
+    #[cfg(target_os = "macos")]
+    let anchor = caret.zip(caret_monitor).map(|(rect, m)| {
+        let scale = m.scale_factor();
+        OverlayAnchor {
+            x: (rect.origin.x * scale) as i32,
+            y_below: ((rect.origin.y + rect.size.height) * scale) as i32 + OVERLAY_GAP,
+            y_above: (rect.origin.y * scale) as i32 - OVERLAY_GAP,
+        }
+    }).or_else(|| {
+        let window = app.get_webview_window("main")?;
+        let position = window.inner_position().ok()?;
+        let size = window.inner_size().ok()?;
+        Some(OverlayAnchor {
+            // The shared placement code subtracts this inset again.
+            x: position.x + OVERLAY_LEFT_INSET as i32,
+            y_below: position.y + size.height as i32 + OVERLAY_GAP,
+            y_above: position.y - OVERLAY_GAP,
+        })
+    }).unwrap_or(anchor);
+    #[cfg(target_os = "macos")]
+    let monitor = available_monitors.iter().find(|m| {
+        anchor.x >= m.position().x && anchor.x < m.position().x + m.size().width as i32
+            && anchor.y_above >= m.position().y && anchor.y_above < m.position().y + m.size().height as i32
+    }).unwrap_or(monitor);
+    #[cfg(target_os = "macos")]
+    let (overlay_phys_width, overlay_phys_height) = (
+        OVERLAY_WIDTH * monitor.scale_factor(), OVERLAY_HEIGHT * monitor.scale_factor()
+    );
     
     let mon_x = monitor.position().x as f64;
     let mon_y = monitor.position().y as f64;
@@ -1137,6 +1222,15 @@ fn get_overlay_target_position(monitor: &tauri::Monitor, overlay_phys_width: f64
 
 #[tauri::command]
 pub async fn open_transcript_overlay(app: AppHandle) -> Result<(), String> {
+    open_transcript_overlay_impl(app, true).await
+}
+
+#[cfg(target_os = "macos")]
+pub async fn prepare_transcript_overlay(app: AppHandle) -> Result<(), String> {
+    open_transcript_overlay_impl(app, false).await
+}
+
+async fn open_transcript_overlay_impl(app: AppHandle, show: bool) -> Result<(), String> {
     // Get monitor info for positioning
     let main_window = app.get_webview_window("main")
         .ok_or("Main window not found")?;
@@ -1148,12 +1242,15 @@ pub async fn open_transcript_overlay(app: AppHandle) -> Result<(), String> {
     let phys_h = OVERLAY_HEIGHT * scale;
 
     // Calculate dynamic position
-    let (target_x, target_y) = get_overlay_target_position(&monitor, phys_w, phys_h);
+    let (target_x, target_y) = get_overlay_target_position(&app, &monitor, phys_w, phys_h);
 
     // If overlay window already exists, update pos and show
     if let Some(window) = app.get_webview_window("transcript_overlay") {
         window.set_position(tauri::Position::Physical(tauri::PhysicalPosition { x: target_x, y: target_y })).ok();
-        if !window.is_visible().map_err(|e| e.to_string())? {
+        if show && !window.is_visible().map_err(|e| e.to_string())? {
+            #[cfg(target_os = "macos")]
+            crate::services::macos::show_panel_without_focus(&window).await?;
+            #[cfg(not(target_os = "macos"))]
             window.show().map_err(|e| e.to_string())?;
         }
         return Ok(());
@@ -1171,18 +1268,37 @@ pub async fn open_transcript_overlay(app: AppHandle) -> Result<(), String> {
     .decorations(false)
     .shadow(false)
     .transparent(true)
-    .visible(true)
+    .visible(!cfg!(target_os = "macos"))
     .skip_taskbar(true)
     .always_on_top(true)
     .focusable(false)
+    .focused(false)
     .build()
     .map_err(|e| e.to_string())?;
+
+    // Convert the macOS overlay on AppKit's thread before its first show.
+    #[cfg(target_os = "macos")]
+    {
+        let window = overlay.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        app.run_on_main_thread(move || {
+            let _ = tx.send(crate::services::macos::configure_dictation_window(&window)
+                .map_err(|error| error.to_string()));
+        }).map_err(|error| error.to_string())?;
+        rx.await.map_err(|error| error.to_string())??;
+        overlay.set_ignore_cursor_events(true).map_err(|error| error.to_string())?;
+    }
 
     // Position the window
     overlay.set_position(tauri::Position::Physical(tauri::PhysicalPosition {
         x: target_x,
         y: target_y,
     })).map_err(|e| e.to_string())?;
+
+    #[cfg(target_os = "macos")]
+    if show {
+        crate::services::macos::show_panel_without_focus(&overlay).await?;
+    }
 
     // Apply click-through and no-activate styles on Windows
     #[cfg(target_os = "windows")]
@@ -1235,7 +1351,7 @@ pub async fn reposition_transcript_overlay(app: AppHandle) -> Result<(), String>
             let scale = monitor.scale_factor();
             let phys_w = OVERLAY_WIDTH * scale;
             let phys_h = OVERLAY_HEIGHT * scale;
-            let (target_x, target_y) = get_overlay_target_position(&monitor, phys_w, phys_h);
+            let (target_x, target_y) = get_overlay_target_position(&app, &monitor, phys_w, phys_h);
             window.set_position(tauri::Position::Physical(tauri::PhysicalPosition { x: target_x, y: target_y })).ok();
         }
     }

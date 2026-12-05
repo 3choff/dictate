@@ -1,4 +1,4 @@
-use enigo::{Enigo, Key, Keyboard};
+use enigo::{Key, Keyboard};
 use std::thread;
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
@@ -7,7 +7,7 @@ use crate::EnigoState;
 
 /// Sends a paste command (Cmd+V or Ctrl+V) using platform-specific virtual key codes.
 /// Uses the provided Enigo instance.
-fn send_paste(enigo: &mut Enigo) -> Result<(), String> {
+fn send_paste(enigo: &mut impl Keyboard) -> Result<(), String> {
     // Platform-specific key definitions
     #[cfg(target_os = "macos")]
     let (modifier_key, v_key_code) = (Key::Meta, Key::Other(9));
@@ -34,6 +34,7 @@ fn send_paste(enigo: &mut Enigo) -> Result<(), String> {
 }
 
 pub fn insert_text_via_clipboard(text: &str, app_handle: &AppHandle) -> Result<(), String> {
+    super::platform::ensure_accessibility()?;
     let clipboard = app_handle.clipboard();
 
     // Get the current clipboard content
@@ -60,7 +61,7 @@ pub fn insert_text_via_clipboard(text: &str, app_handle: &AppHandle) -> Result<(
     let state = app_handle.state::<EnigoState>();
     let mut enigo = state.0.lock().map_err(|e| format!("Failed to lock Enigo: {}", e))?;
 
-    send_paste(&mut enigo)?;
+    send_paste(&mut *enigo)?;
 
     thread::sleep(Duration::from_millis(50));
     
@@ -80,6 +81,7 @@ pub fn insert_text_via_clipboard(text: &str, app_handle: &AppHandle) -> Result<(
 }
 
 pub fn copy_selected_text(app_handle: &AppHandle) -> Result<String, String> {
+    super::platform::ensure_accessibility()?;
     // Platform-specific key definitions for Ctrl+C / Cmd+C
     #[cfg(target_os = "macos")]
     let (modifier_key, c_key_code) = (Key::Meta, Key::Other(8)); // Cmd+C on macOS
@@ -136,6 +138,7 @@ const REWRITE_SENTINEL: &str = "__DICTATE_REWRITE_SENTINEL_7f3a9b__";
 /// Copies selected text, or selects all and copies if nothing is selected.
 /// Uses a sentinel string to reliably detect whether a selection existed.
 pub fn copy_selected_or_all_text(app_handle: &AppHandle) -> Result<String, String> {
+    super::platform::ensure_accessibility()?;
     #[cfg(target_os = "macos")]
     let (modifier_key, c_key_code, a_key_code) = (Key::Meta, Key::Other(8), Key::Other(0));
     #[cfg(target_os = "windows")]
@@ -221,11 +224,22 @@ pub fn copy_selected_or_all_text(app_handle: &AppHandle) -> Result<String, Strin
 }
 
 /// Sentinel string used to detect whether text is selected for deletion.
+#[cfg(not(target_os = "macos"))]
 const DELETE_SENTINEL: &str = "__DICTATE_DELETE_SENTINEL_4e8c2d__";
+
+#[cfg(target_os = "macos")]
+pub fn delete_selected_or_last_word(app_handle: &AppHandle) -> Result<(), String> {
+    // AppKit's deleteWordBackward handles the selection first. Copying to
+    // detect selection is unnecessary and can disturb app-specific selection
+    // or clipboard handlers between two consecutive voice commands.
+    super::direct_typing::send_key_combo_native("word-delete", "backspace", app_handle)
+}
 
 /// Smart delete: if text is selected, delete the selection (Backspace).
 /// If nothing is selected, delete the last word (Ctrl+Backspace).
+#[cfg(not(target_os = "macos"))]
 pub fn delete_selected_or_last_word(app_handle: &AppHandle) -> Result<(), String> {
+    super::platform::ensure_accessibility()?;
     #[cfg(target_os = "macos")]
     let (modifier_key, c_key_code) = (Key::Meta, Key::Other(8));
     #[cfg(target_os = "windows")]
@@ -266,9 +280,10 @@ pub fn delete_selected_or_last_word(app_handle: &AppHandle) -> Result<(), String
     let clipboard_content = clipboard.read_text().unwrap_or_default();
 
     if clipboard_content == DELETE_SENTINEL || clipboard_content.is_empty() {
-        // Nothing was selected → delete last word with Ctrl+Backspace
+        // Nothing selected: Option+Backspace on macOS, Ctrl+Backspace elsewhere.
+        let delete_modifier = super::platform::word_delete_modifier();
         enigo
-            .key(Key::Control, enigo::Direction::Press)
+            .key(delete_modifier, enigo::Direction::Press)
             .map_err(|e| format!("Failed to press Control: {}", e))?;
         thread::sleep(Duration::from_millis(10));
         enigo
@@ -276,7 +291,7 @@ pub fn delete_selected_or_last_word(app_handle: &AppHandle) -> Result<(), String
             .map_err(|e| format!("Failed to press Backspace: {}", e))?;
         thread::sleep(Duration::from_millis(10));
         enigo
-            .key(Key::Control, enigo::Direction::Release)
+            .key(delete_modifier, enigo::Direction::Release)
             .map_err(|e| format!("Failed to release Control: {}", e))?;
     } else {
         // Text was selected → just press Backspace to delete the selection

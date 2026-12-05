@@ -7,6 +7,7 @@ use crate::EnigoState;
 /// Inject text using simulated keyboard typing
 /// Uses shared Enigo instance for performance
 pub fn inject_text_native(text: &str, app_handle: &AppHandle) -> Result<(), String> {
+    super::platform::ensure_accessibility()?;
     // Small delay to ensure the target window is ready
     thread::sleep(Duration::from_millis(50));
     
@@ -23,6 +24,7 @@ pub fn inject_text_native(text: &str, app_handle: &AppHandle) -> Result<(), Stri
 /// Inject text with a newline at the end
 #[allow(dead_code)]
 pub fn inject_text_with_enter(text: &str, app_handle: &AppHandle) -> Result<(), String> {
+    super::platform::ensure_accessibility()?;
     let state = app_handle.state::<EnigoState>();
     let mut enigo = state.0.lock().map_err(|e| format!("Failed to lock Enigo: {}", e))?;
     
@@ -38,6 +40,7 @@ pub fn inject_text_with_enter(text: &str, app_handle: &AppHandle) -> Result<(), 
 /// Simulate pressing Enter key
 #[allow(dead_code)]
 pub fn press_enter(app_handle: &AppHandle) -> Result<(), String> {
+    super::platform::ensure_accessibility()?;
     let state = app_handle.state::<EnigoState>();
     let mut enigo = state.0.lock().map_err(|e| format!("Failed to lock Enigo: {}", e))?;
 
@@ -49,6 +52,7 @@ pub fn press_enter(app_handle: &AppHandle) -> Result<(), String> {
 /// Simulate pressing a specific key combination
 #[allow(dead_code)]
 pub fn press_key_combination(keys: Vec<Key>, app_handle: &AppHandle) -> Result<(), String> {
+    super::platform::ensure_accessibility()?;
     let state = app_handle.state::<EnigoState>();
     let mut enigo = state.0.lock().map_err(|e| format!("Failed to lock Enigo: {}", e))?;
     
@@ -71,6 +75,7 @@ pub fn press_key_combination(keys: Vec<Key>, app_handle: &AppHandle) -> Result<(
 
 /// Send a single key press (for voice commands)
 pub fn send_key_native(key_name: &str, app_handle: &AppHandle) -> Result<(), String> {
+    super::platform::ensure_accessibility()?;
     let state = app_handle.state::<EnigoState>();
     let mut enigo = state.0.lock().map_err(|e| format!("Failed to lock Enigo: {}", e))?;
     
@@ -95,11 +100,14 @@ pub fn send_key_native(key_name: &str, app_handle: &AppHandle) -> Result<(), Str
 
 /// Send a key combination (modifier + key) for voice commands
 pub fn send_key_combo_native(modifier: &str, key_name: &str, app_handle: &AppHandle) -> Result<(), String> {
+    super::platform::ensure_accessibility()?;
     let state = app_handle.state::<EnigoState>();
     let mut enigo = state.0.lock().map_err(|e| format!("Failed to lock Enigo: {}", e))?;
     
     // Map modifier string to Key
     let mod_key = match modifier.to_lowercase().as_str() {
+        "primary" => super::platform::primary_modifier(),
+        "word-delete" => super::platform::word_delete_modifier(),
         "control" | "ctrl" => Key::Control,
         "shift" => Key::Shift,
         "alt" => Key::Alt,
@@ -138,4 +146,21 @@ pub fn send_key_combo_native(modifier: &str, key_name: &str, app_handle: &AppHan
         .map_err(|e| format!("Failed to release modifier key: {}", e))?;
     
     Ok(())
+}
+
+/// Voice commands describe editing actions, whose shortcuts vary by platform.
+pub fn send_editing_combo(modifier: &str, key: &str, app: &AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if matches!(modifier, "ctrl" | "control") {
+        if key == "backspace" {
+            return send_key_combo_native("word-delete", key, app);
+        }
+        if key == "y" {
+            return press_key_combination(vec![Key::Meta, Key::Shift, Key::Unicode('z')], app);
+        }
+        if matches!(key, "a" | "c" | "v" | "x" | "z" | "s") {
+            return send_key_combo_native("primary", key, app);
+        }
+    }
+    send_key_combo_native(modifier, key, app)
 }
