@@ -34,6 +34,8 @@ body {
 
 html.macos-vibrancy .menu {
     background-color: transparent;
+    border-color: transparent;
+    box-shadow: none;
     backdrop-filter: none;
 }
 

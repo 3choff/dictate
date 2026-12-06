@@ -6,5 +6,7 @@ pub mod word_correction;
 pub mod platform;
 #[cfg(target_os = "macos")]
 pub mod macos;
+#[cfg(target_os = "macos")]
+pub mod login_item;
 
 

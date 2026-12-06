@@ -47,6 +47,15 @@ const visualizerContainer = document.getElementById('audioVisualizer');
 const micWrapper = document.querySelector('.mic-button-wrapper');
 const mainContainer = document.querySelector('.container');
 
+function setMicrophoneHovered(hovered) {
+    micWrapper?.classList.toggle('microphone-hover', hovered);
+    if (!hovered) micWrapper?.classList.remove('shimmer-reset');
+}
+
+micWrapper?.addEventListener('pointerenter', () => setMicrophoneHovered(true));
+micWrapper?.addEventListener('pointerleave', () => setMicrophoneHovered(false));
+
+
 if (/Mac/i.test(navigator.platform)) {
     document.documentElement.classList.add('macos-vibrancy');
     let previousMaterialBounds = '';
@@ -758,6 +767,9 @@ async function startRecording() {
         
         // Open transcript overlay for streaming providers with partial support
         if ((API_SERVICE === 'elevenlabs' || API_SERVICE === 'deepgram' || API_SERVICE === 'cartesia' || API_SERVICE === 'gemini-live') && SHOW_TRANSCRIPT_OVERLAY) {
+            needsOverlayReposition = true;
+            lastOverlayReposition = 0;
+            ++overlayPositionRevision;
             invoke('open_transcript_overlay').catch(e => 
                 console.error('[Overlay] Failed to open:', e)
             );
@@ -839,6 +851,7 @@ async function stopRecording() {
     isRecording = false;
     micButton.classList.remove('recording');
     micWrapper?.classList.remove('active');
+    micWrapper?.classList.add('shimmer-reset');
     visualizerContainer?.classList.remove('active');
     status.textContent = i18n.t('main.pressToRecord');
 
@@ -961,14 +974,23 @@ mainContainer?.addEventListener('pointerleave', () => {
 
 // An unfocused macOS panel may not get WebKit pointer-enter/leave events.
 // Compare native cursor coordinates with CSS bounds (both in logical pixels)
-// without activating the app. Keep the existing Windows event path unchanged.
+// without activating the app. Also drive the expanded microphone shimmer.
 if (usesNativeCompactHover) {
     let pointerCheckPending = false;
     setInterval(async () => {
-        if (!isCompactMode() || pointerCheckPending) return;
+        if (pointerCheckPending) return;
         pointerCheckPending = true;
         try {
             const pointer = await invoke('compact_pointer_position');
+            const target = pointer ? document.elementFromPoint(pointer.x, pointer.y) : null;
+            await invoke('update_main_cursor', {
+                pointer: Boolean(target && getComputedStyle(target).cursor === 'pointer')
+            });
+            const micBounds = micWrapper?.getBoundingClientRect();
+            setMicrophoneHovered(Boolean(pointer && micBounds
+                && pointer.x >= micBounds.left && pointer.x <= micBounds.right
+                && pointer.y >= micBounds.top && pointer.y <= micBounds.bottom));
+            if (!isCompactMode()) return;
             const idle = document.body.classList.contains(COMPACT_IDLE_CLASS);
             const host = mainContainer?.getBoundingClientRect();
             // Hit-test the final centered shapes, never the animated handle's
@@ -1109,13 +1131,22 @@ listen('settings-changed', async () => {
 });
 
 let needsOverlayReposition = true;
+let overlayRepositionPending = false;
+let lastOverlayReposition = 0;
+let overlayPositionRevision = 0;
 
 // Listen for partial transcript events (for overlay display)
 listen('streaming-partial-transcript', async (event) => {
     if (SHOW_TRANSCRIPT_OVERLAY) {
-        if (needsOverlayReposition) {
-            invoke('reposition_transcript_overlay').catch(() => {});
-            needsOverlayReposition = false;
+        if (needsOverlayReposition && !overlayRepositionPending && Date.now() - lastOverlayReposition > 300) {
+            overlayRepositionPending = true;
+            lastOverlayReposition = Date.now();
+            const revision = overlayPositionRevision;
+            invoke('reposition_transcript_overlay').then(foundCaret => {
+                // Electron can expose its input asynchronously after enabling AX.
+                if (revision === overlayPositionRevision) needsOverlayReposition = !foundCaret;
+            }).catch(error => console.warn('Overlay positioning failed:', error))
+                .finally(() => { overlayRepositionPending = false; });
         }
         invoke('update_transcript_overlay', { text: event.payload }).catch(() => {});
     }
@@ -1125,10 +1156,24 @@ listen('streaming-partial-transcript', async (event) => {
 listen('streaming-partial-clear', async () => {
     if (SHOW_TRANSCRIPT_OVERLAY) {
         invoke('update_transcript_overlay', { text: '' }).catch(() => {});
+        ++overlayPositionRevision;
         needsOverlayReposition = true;
     }
 });
 
 // Load settings on startup
-loadSettings();
+loadSettings().then(async () => {
+    await document.fonts.ready;
+    const compact = document.body.classList.contains('compact-mode');
+    const surface = compact ? compactHandle : mainContainer;
+    const rect = surface.getBoundingClientRect();
+    if (/Mac/i.test(navigator.platform)) {
+        await invoke('update_main_material_bounds', {
+            x: rect.x, y: rect.y, width: rect.width, height: rect.height,
+            radius: compact ? Math.min(30, rect.height / 2) : 14
+        });
+    }
+    document.documentElement.classList.remove('window-initializing');
+    await invoke('frontend_ready');
+}).catch(error => console.error('Main window initialization failed:', error));
 loadAudioCues();

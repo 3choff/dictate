@@ -84,9 +84,10 @@ textarea {
     flex-direction: column;
 }
 
-/* Let AppKit's Popover material supply the window color and blur. */
+/* AppKit draws the Settings backdrop and its edge in both themes. */
 html.macos-vibrancy .window-frame {
     background-color: transparent;
+    box-shadow: none;
 }
 
 html.macos-vibrancy[data-theme="light"] {

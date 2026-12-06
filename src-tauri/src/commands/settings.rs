@@ -7,6 +7,41 @@ use std::path::PathBuf;
 use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
+/// The destination that supplied a caret during the current recording session.
+#[derive(Default)]
+pub struct OverlayCaretState(pub Mutex<Option<i32>>);
+
+#[derive(Default)]
+pub struct FrontendReadyState(pub Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>);
+
+pub async fn wait_for_frontend(app: &AppHandle, label: &str) -> Result<(), String> {
+    let mut ready = {
+        let state = app.state::<FrontendReadyState>();
+        let mut windows = state.0.lock().map_err(|_| "Window readiness lock poisoned")?;
+        windows.entry(label.into()).or_insert_with(|| tokio::sync::watch::channel(false).0).subscribe()
+    };
+    ready.wait_for(|ready| *ready).await.map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn frontend_ready(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+    let state = app.state::<FrontendReadyState>();
+    let mut windows = state.0.lock().map_err(|_| "Window readiness lock poisoned")?;
+    windows.entry(window.label().into())
+        .or_insert_with(|| tokio::sync::watch::channel(false).0).send_replace(true);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn present_tray_menu(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "tray_menu" { return Err("Invalid menu window".into()); }
+    window.show().map_err(|error| error.to_string())?;
+    window.set_focus().map_err(|error| error.to_string())?;
+    crate::monitor_app_menu(window);
+    Ok(())
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum VisualizationStyle {
@@ -404,16 +439,8 @@ pub async fn open_settings_window(app: AppHandle) -> Result<(), String> {
             return Ok(());
         }
 
-        // Hidden WKWebViews can suspend animation frames. Showing Settings
-        // must not depend on the hidden page scheduling a measurement frame.
-        #[cfg(target_os = "macos")]
-        {
-            window.show().map_err(|error| error.to_string())?;
-            window.set_focus().map_err(|error| error.to_string())?;
-        }
-
         // Window exists but is hidden: run measurement script and let update_settings_size position and show it
-        let _ = window.eval("window.__measureSettingsSize?.();");
+        let _ = window.eval("document.documentElement.classList.add('window-initializing'); window.__measureSettingsSize?.();");
         return Ok(());
     }
     
@@ -472,6 +499,8 @@ pub async fn open_settings_window(app: AppHandle) -> Result<(), String> {
     .inner_size(SETTINGS_WIDTH, actual_settings_height)
     .resizable(false)
     .decorations(false)
+    // The native window shadow can outline the rectangular host when it is key.
+    // The material draws its own rounded edge inside the transparent window.
     .shadow(false)
     .transparent(true)
     .visible(false)  // Hide initially like Electron
@@ -484,25 +513,6 @@ pub async fn open_settings_window(app: AppHandle) -> Result<(), String> {
         x: position.0 as i32,
         y: position.1 as i32,
     })).map_err(|e| e.to_string())?;
-
-    #[cfg(target_os = "macos")]
-    {
-        let window = settings_window.clone();
-        let dark = get_settings_sync(&app)?.dark_mode_enabled;
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        app.run_on_main_thread(move || {
-            let result = crate::services::macos::set_settings_appearance(&window, dark).and_then(|_| window_vibrancy::apply_vibrancy(
-                &window,
-                window_vibrancy::NSVisualEffectMaterial::Popover,
-                Some(window_vibrancy::NSVisualEffectState::Active),
-                Some(14.0),
-            ).map_err(|error| error.to_string()));
-            let _ = tx.send(result);
-        }).map_err(|error| error.to_string())?;
-        rx.await.map_err(|error| error.to_string())??;
-        settings_window.show().map_err(|error| error.to_string())?;
-        settings_window.set_focus().map_err(|error| error.to_string())?;
-    }
 
     // The initialized page measures all sections after settings and fonts load.
 
@@ -664,6 +674,25 @@ pub async fn update_settings_size(app: AppHandle, width: f64, height: f64) -> Re
         .map_err(|e| e.to_string())?;
     }
 
+    #[cfg(target_os = "macos")]
+    if !settings_wnd.is_visible().map_err(|error| error.to_string())? {
+        let window = settings_wnd.clone();
+        let dark = get_settings_sync(&app)?.dark_mode_enabled;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        app.run_on_main_thread(move || {
+            let result = (|| {
+                let pointer = window.ns_view().map_err(|error| error.to_string())?;
+                let host = unsafe { &*(pointer as *const tauri_nspanel::NSView) };
+                if crate::services::macos::window_material_view(host).is_none() {
+                    crate::services::macos::apply_window_material(&window, dark, 14.0)?;
+                }
+                Ok::<(), String>(())
+            })();
+            let _ = tx.send(result);
+        }).map_err(|error| error.to_string())?;
+        rx.await.map_err(|error| error.to_string())??;
+    }
+
     // Show (and focus) the window once we have applied the real size
     if !settings_wnd.is_visible().map_err(|e| e.to_string())? {
         settings_wnd.show().map_err(|e| e.to_string())?;
@@ -678,31 +707,66 @@ const DEFAULT_MAIN_WINDOW_WIDTH: f64 = 145.0;
 /// Follow the animated web surface inside its transparent native host.
 #[tauri::command]
 pub async fn update_main_material_bounds(window: tauri::WebviewWindow, x: f64, y: f64, width: f64, height: f64, radius: f64, shown: Option<bool>) -> Result<(), String> {
-    if !["main", "tray_menu", "transcript_overlay"].contains(&window.label()) || ![x, y, width, height, radius].iter().all(|v| v.is_finite()) || width <= 0.0 || height <= 0.0 || radius < 0.0 {
+    if !["main", "transcript_overlay"].contains(&window.label()) || ![x, y, width, height, radius].iter().all(|v| v.is_finite()) || width <= 0.0 || height <= 0.0 || radius < 0.0 {
         return Err("Invalid main material bounds".into());
     }
     #[cfg(target_os = "macos")]
     {
         let native_window = window.clone();
-        window.run_on_main_thread(move || unsafe {
-            use tauri_nspanel::objc2_app_kit::{NSView, NSAutoresizingMaskOptions};
-            use tauri_nspanel::objc2::msg_send;
-            if let Ok(pointer) = native_window.ns_view() {
-                let view = &*(pointer as *const NSView);
-                if let Some(effect) = view.viewWithTag(91376254) {
-                    effect.setHidden(shown == Some(false));
-                    effect.setAutoresizingMask(NSAutoresizingMaskOptions::empty());
-                    let mut frame = effect.frame();
-                    frame.origin.x = x;
-                    frame.origin.y = if view.isFlipped() { y } else { view.bounds().size.height - y - height };
-                    frame.size.width = width;
-                    frame.size.height = height;
-                    effect.setFrame(frame);
-                    let _: () = msg_send![&*effect, setCornerRadius: radius];
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        window.run_on_main_thread(move || {
+            use tauri_nspanel::NSView;
+            let result = (|| -> Result<(), String> {
+                let pointer = native_window.ns_view().map_err(|error| error.to_string())?;
+                let host = unsafe { &*(pointer as *const NSView) };
+                let effect = crate::services::macos::window_material_view(host)
+                    .ok_or("Panel material is not ready")?;
+                let mut frame = host.bounds();
+                frame.origin.x = x;
+                frame.origin.y = if host.isFlipped() { y } else { host.bounds().size.height - y - height };
+                frame.size.width = width;
+                frame.size.height = height;
+                crate::services::macos::update_panel_material_bounds(host, &effect, frame, radius);
+                effect.setHidden(shown == Some(false));
+                Ok(())
+            })();
+            let _ = tx.send(result);
+        }).map_err(|error| error.to_string())?;
+        rx.await.map_err(|error| error.to_string())??;
+    }
+    Ok(())
+}
+
+/// WebKit cursor updates can be skipped by a non-key macOS panel.
+#[tauri::command]
+pub async fn update_main_cursor(window: tauri::WebviewWindow, pointer: bool) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Cursor updates are restricted to the main window".into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let native_window = window.clone();
+        window.run_on_main_thread(move || {
+            use tauri_nspanel::objc2_app_kit::{NSCursor, NSEvent, NSWindow};
+            let Some(mtm) = tauri_nspanel::objc2::MainThreadMarker::new() else { return };
+            if let Ok(raw) = native_window.ns_window() {
+                let native = unsafe { &*(raw as *const NSWindow) };
+                let front = NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(
+                    NSEvent::mouseLocation(), 0, mtm,
+                );
+                // Another window or app under the pointer owns its own cursor.
+                if front == native.windowNumber() && native.isVisible() {
+                    if pointer {
+                        NSCursor::pointingHandCursor().set();
+                    } else {
+                        NSCursor::arrowCursor().set();
+                    }
                 }
             }
         }).map_err(|error| error.to_string())?;
     }
+    #[cfg(not(target_os = "macos"))]
+    let _ = pointer;
     Ok(())
 }
 
@@ -1076,14 +1140,29 @@ pub async fn toggle_main_window(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn get_autostart_enabled(app: AppHandle) -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    { crate::services::login_item::update(&app, None).await }
+    #[cfg(not(target_os = "macos"))]
+    {
+        use tauri_plugin_autostart::ManagerExt;
+        app.autolaunch().is_enabled().map_err(|error| error.to_string())
+    }
+}
+
+#[tauri::command]
 pub async fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<(), String> {
-    use tauri_plugin_autostart::ManagerExt;
-    
-    let autostart_manager = app.autolaunch();
-    if enabled {
-        autostart_manager.enable().map_err(|e| e.to_string())?;
-    } else {
-        autostart_manager.disable().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    crate::services::login_item::update(&app, Some(enabled)).await?;
+    #[cfg(not(target_os = "macos"))]
+    {
+        use tauri_plugin_autostart::ManagerExt;
+        let autostart_manager = app.autolaunch();
+        if enabled {
+            autostart_manager.enable().map_err(|e| e.to_string())?;
+        } else {
+            autostart_manager.disable().map_err(|e| e.to_string())?;
+        }
     }
     
     // Also update the setting
@@ -1169,7 +1248,7 @@ fn get_overlay_anchor() -> OverlayAnchor {
 /// Smart placement algorithm that tries positions in priority order:
 /// 1. Below-Right (preferred)  2. Below-Left  3. Above-Right  4. Above-Left
 /// Falls back to clamped positioning if nothing fits perfectly.
-fn get_overlay_target_position(app: &AppHandle, monitor: &tauri::Monitor, overlay_phys_width: f64, overlay_phys_height: f64) -> (i32, i32) {
+fn get_overlay_target_position(app: &AppHandle, monitor: &tauri::Monitor, overlay_phys_width: f64, overlay_phys_height: f64) -> (i32, i32, bool) {
     #[cfg(target_os = "macos")]
     let _ = (overlay_phys_width, overlay_phys_height);
     #[cfg(not(target_os = "macos"))]
@@ -1188,6 +1267,10 @@ fn get_overlay_target_position(app: &AppHandle, monitor: &tauri::Monitor, overla
         rect.origin.x >= x && rect.origin.x < x + m.size().width as f64 / scale
             && rect.origin.y >= y && rect.origin.y < y + m.size().height as f64 / scale
     }));
+    #[cfg(target_os = "macos")]
+    let caret_found = caret.is_some() && caret_monitor.is_some();
+    #[cfg(not(target_os = "macos"))]
+    let caret_found = true;
     #[cfg(target_os = "macos")]
     let anchor = caret.zip(caret_monitor).map(|(rect, m)| {
         let scale = m.scale_factor();
@@ -1250,31 +1333,49 @@ fn get_overlay_target_position(app: &AppHandle, monitor: &tauri::Monitor, overla
             && (y + overlay_phys_height) <= mon_bottom
     };
 
+    #[cfg(target_os = "macos")]
+    {
+        let x = anchor_x.clamp(mon_x, (mon_right - overlay_phys_width).max(mon_x));
+        // The bubble grows upward from the host's bottom. Prefer anchoring
+        // that edge above the caret, so the first line appears close to it.
+        if caret_found && fits(x, y_above) {
+            return (x as i32, y_above as i32, true);
+        }
+        // The fallback stays aligned with the main window even near a screen
+        // edge, instead of jumping across the screen to its rightmost edge.
+        if fits(x, y_below) {
+            return (x as i32, y_below as i32, caret_found);
+        }
+        if fits(x, y_above) {
+            return (x as i32, y_above as i32, caret_found);
+        }
+    }
+
     // Strategy 1: Below-Right (overlay starts at anchor, expands right and down)
     if fits(anchor_x, y_below) {
-        return (anchor_x as i32, y_below as i32);
+        return (anchor_x as i32, y_below as i32, caret_found);
     }
 
     // Strategy 2: Below-Left (shift left so overlay's right edge aligns with monitor right)
     let shifted_x = mon_right - overlay_phys_width;
     if fits(shifted_x, y_below) {
-        return (shifted_x.max(mon_x) as i32, y_below as i32);
+        return (shifted_x.max(mon_x) as i32, y_below as i32, caret_found);
     }
 
     // Strategy 3: Above-Right (flip above the caret, keep horizontal position)
     if fits(anchor_x, y_above) {
-        return (anchor_x as i32, y_above as i32);
+        return (anchor_x as i32, y_above as i32, caret_found);
     }
 
     // Strategy 4: Above-Left (flip above + shift left)
     if fits(shifted_x, y_above) {
-        return (shifted_x.max(mon_x) as i32, y_above as i32);
+        return (shifted_x.max(mon_x) as i32, y_above as i32, caret_found);
     }
 
     // Final fallback: clamp to monitor bounds
     let final_x = anchor_x.max(mon_x).min((mon_right - overlay_phys_width).max(mon_x));
     let final_y = y_below.max(mon_y).min((mon_bottom - overlay_phys_height).max(mon_y));
-    (final_x as i32, final_y as i32)
+    (final_x as i32, final_y as i32, caret_found)
 }
 
 #[tauri::command]
@@ -1299,11 +1400,24 @@ async fn open_transcript_overlay_impl(app: AppHandle, show: bool) -> Result<(), 
     let phys_h = OVERLAY_HEIGHT * scale;
 
     // Calculate dynamic position
-    let (target_x, target_y) = get_overlay_target_position(&app, &monitor, phys_w, phys_h);
+    let (target_x, target_y, caret_found) = get_overlay_target_position(&app, &monitor, phys_w, phys_h);
+    #[cfg(target_os = "macos")]
+    {
+        let state = app.state::<OverlayCaretState>();
+        let mut destination = state.0.lock().map_err(|_| "Overlay caret lock poisoned")?;
+        *destination = if show && caret_found {
+            crate::services::macos::frontmost_application_pid()
+        } else {
+            None
+        };
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = caret_found;
 
     // If overlay window already exists, update pos and show
     if let Some(window) = app.get_webview_window("transcript_overlay") {
         window.set_position(tauri::Position::Physical(tauri::PhysicalPosition { x: target_x, y: target_y })).ok();
+        if show { wait_for_frontend(&app, "transcript_overlay").await?; }
         if show && !window.is_visible().map_err(|e| e.to_string())? {
             #[cfg(target_os = "macos")]
             crate::services::macos::show_panel_without_focus(&window).await?;
@@ -1325,7 +1439,7 @@ async fn open_transcript_overlay_impl(app: AppHandle, show: bool) -> Result<(), 
     .decorations(false)
     .shadow(false)
     .transparent(true)
-    .visible(!cfg!(target_os = "macos"))
+    .visible(false)
     .skip_taskbar(true)
     .always_on_top(true)
     .focusable(false)
@@ -1342,18 +1456,14 @@ async fn open_transcript_overlay_impl(app: AppHandle, show: bool) -> Result<(), 
         app.run_on_main_thread(move || {
             let result = crate::services::macos::configure_dictation_window(&window)
                 .map_err(|error| error.to_string())
-                .and_then(|_| crate::services::macos::set_settings_appearance(&window, dark))
-                .and_then(|_| window_vibrancy::apply_vibrancy(&window,
-                    window_vibrancy::NSVisualEffectMaterial::Popover,
-                    Some(window_vibrancy::NSVisualEffectState::Active), Some(12.0))
-                    .map_err(|error| error.to_string()));
+                .and_then(|_| crate::services::macos::apply_window_material(&window, dark, 12.0));
             // Preparation happens at startup, before there is any transcript.
             // Do not expose the full transparent host as a frosted rectangle.
             if result.is_ok() {
                 unsafe {
                     if let Ok(pointer) = window.ns_view() {
                         let view = &*(pointer as *const tauri_nspanel::objc2_app_kit::NSView);
-                        if let Some(effect) = view.viewWithTag(91376254) {
+                        if let Some(effect) = crate::services::macos::window_material_view(view) {
                             effect.setHidden(true);
                         }
                     }
@@ -1371,9 +1481,12 @@ async fn open_transcript_overlay_impl(app: AppHandle, show: bool) -> Result<(), 
         y: target_y,
     })).map_err(|e| e.to_string())?;
 
-    #[cfg(target_os = "macos")]
     if show {
+        wait_for_frontend(&app, "transcript_overlay").await?;
+        #[cfg(target_os = "macos")]
         crate::services::macos::show_panel_without_focus(&overlay).await?;
+        #[cfg(not(target_os = "macos"))]
+        overlay.show().map_err(|error| error.to_string())?;
     }
 
     // Apply click-through and no-activate styles on Windows
@@ -1421,15 +1534,28 @@ pub async fn update_transcript_overlay(app: AppHandle, text: String) -> Result<(
 }
 
 #[tauri::command]
-pub async fn reposition_transcript_overlay(app: AppHandle) -> Result<(), String> {
+pub async fn reposition_transcript_overlay(app: AppHandle) -> Result<bool, String> {
     if let Some(window) = app.get_webview_window("transcript_overlay") {
         if let Ok(Some(monitor)) = window.current_monitor() {
             let scale = monitor.scale_factor();
             let phys_w = OVERLAY_WIDTH * scale;
             let phys_h = OVERLAY_HEIGHT * scale;
-            let (target_x, target_y) = get_overlay_target_position(&app, &monitor, phys_w, phys_h);
-            window.set_position(tauri::Position::Physical(tauri::PhysicalPosition { x: target_x, y: target_y })).ok();
+            let (target_x, target_y, caret_found) = get_overlay_target_position(&app, &monitor, phys_w, phys_h);
+            #[cfg(target_os = "macos")]
+            {
+                let pid = crate::services::macos::frontmost_application_pid();
+                let state = app.state::<OverlayCaretState>();
+                let mut destination = state.0.lock().map_err(|_| "Overlay caret lock poisoned")?;
+                if !caret_found && pid.is_some() && *destination == pid {
+                    // Committing text can briefly invalidate the editor's AX range.
+                    // Keep the established position while the frontend retries.
+                    return Ok(false);
+                }
+                *destination = if caret_found { pid } else { None };
+            }
+            window.set_position(tauri::Position::Physical(tauri::PhysicalPosition { x: target_x, y: target_y })).map_err(|error| error.to_string())?;
+            return Ok(caret_found);
         }
     }
-    Ok(())
+    Ok(false)
 }

@@ -2,6 +2,11 @@
 <html>
 <head>
     <meta charset="UTF-8">
+    <script>
+        document.documentElement.classList.add('window-initializing');
+        if (/Mac/i.test(navigator.platform)) document.documentElement.classList.add('macos-vibrancy');
+    </script>
+    <style>html.window-initializing *, html.window-initializing *::before, html.window-initializing *::after { transition: none !important; }</style>
     <title>Settings</title>
     <link rel="icon" type="image/x-icon" href="../assets/icons/icon.ico">
     <link rel="stylesheet" href="../shared/theme.css">

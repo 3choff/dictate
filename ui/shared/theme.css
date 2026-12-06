@@ -137,7 +137,7 @@
     /* Backgrounds */
     --primary-bg: #f5f5f7e6;
     --secondary-bg: rgba(249, 251, 254, 0.5);
-    --secondary-fullbg: rgba(249, 251, 254, 1);
+    --secondary-fullbg: #ffffff;
     --tertiary-bg: #e8e8ed;
 
     /* Text Colors */
@@ -281,7 +281,7 @@ input::-ms-clear {
     inset: -2px;
     border-radius: inherit;
     z-index: 0;
-    padding: 1.5px;
+    padding: 1px;
     /* Defines border thickness */
     background: linear-gradient(-25deg,
             var(--blue-ramp-5) 0%,

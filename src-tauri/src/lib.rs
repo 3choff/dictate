@@ -1,6 +1,7 @@
 use tauri::{Emitter, Manager, AppHandle};
 use tauri::tray::{TrayIconBuilder, MouseButton, MouseButtonState, TrayIconEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+#[cfg(not(target_os = "macos"))]
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use serde_json::json;
 use tokio::sync::mpsc;
@@ -167,7 +168,7 @@ fn tray_view_label(lang: &str, compact: bool) -> &'static str {
 }
 
 // Shared by the tray icon and the main window's context menu.
-fn show_app_menu(app: &AppHandle, position: tauri::PhysicalPosition<f64>) {
+fn show_app_menu(app: &AppHandle, position: tauri::PhysicalPosition<f64>) -> bool {
     let settings = commands::settings::get_settings_sync(app).unwrap_or_default();
     let theme = if settings.dark_mode_enabled { "dark" } else { "light" };
     // Refresh the action label from the actual window visibility on every open.
@@ -185,11 +186,11 @@ fn show_app_menu(app: &AppHandle, position: tauri::PhysicalPosition<f64>) {
 
     // Get pre-created tray menu window
     let Some(tray_menu_wnd) = app.get_webview_window("tray_menu") else {
-        return;
+        return false;
     };
 
     let _ = tray_menu_wnd.eval(&format!(
-        "document.documentElement.setAttribute('data-theme', '{}');",
+        "document.documentElement.classList.add('window-initializing'); document.documentElement.setAttribute('data-theme', '{}');",
         theme
     ));
 
@@ -200,7 +201,7 @@ fn show_app_menu(app: &AppHandle, position: tauri::PhysicalPosition<f64>) {
 
     if tray_menu_wnd.is_visible().unwrap_or(false) {
         let _ = tray_menu_wnd.hide();
-        return;
+        return false;
     }
 
     let scale = tray_menu_wnd.scale_factor().unwrap_or(1.0);
@@ -306,17 +307,15 @@ fn show_app_menu(app: &AppHandle, position: tauri::PhysicalPosition<f64>) {
     let _ = tray_menu_wnd.set_position(tauri::Position::Physical(
         tauri::PhysicalPosition { x: x as i32, y: y as i32 },
     ));
-    let _ = tray_menu_wnd.show();
-    {
-        let wnd = tray_menu_wnd.clone();
-        tauri::async_runtime::spawn(async move {
-            sleep(Duration::from_millis(10)).await;
-            let _ = wnd.set_focus();
-        });
-    }
+    let _ = tray_menu_wnd.eval(
+        "window.__TRAY_PRESENT_REQUESTED__ = true; window.__presentTrayMenu?.();"
+    );
 
+    true
+}
+
+pub(crate) fn monitor_app_menu(wnd: tauri::WebviewWindow) {
     {
-        let wnd = tray_menu_wnd.clone();
         tauri::async_runtime::spawn(async move {
             #[cfg(target_os = "windows")]
             use windows::Win32::Foundation::POINT;
@@ -383,11 +382,7 @@ fn show_main_context_menu(app: AppHandle, window: tauri::WebviewWindow) -> Resul
     }
     // Native screen coordinates account for display scaling and negative monitor positions.
     let position = window.cursor_position().map_err(|error| error.to_string())?;
-    show_app_menu(&app, position);
-    app.get_webview_window("tray_menu")
-        .ok_or_else(|| "Context menu window is unavailable".to_string())?
-        .is_visible()
-        .map_err(|error| error.to_string())
+    Ok(show_app_menu(&app, position))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -395,14 +390,16 @@ pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder.plugin(tauri_nspanel::init());
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.plugin(tauri_plugin_autostart::init(
+        MacosLauncher::LaunchAgent, Some(vec![]),
+    ));
     builder
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_autostart::init(
-            MacosLauncher::LaunchAgent,
-            Some(vec![]),
-        ))
+        .manage(commands::settings::FrontendReadyState::default())
+        .manage(commands::settings::OverlayCaretState::default())
         .manage(StreamingState::default())
         .manage(commands::settings::ReleaseState::default())
         .manage(QuitState(AtomicBool::new(false)))
@@ -419,11 +416,8 @@ pub fn run() {
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
                 if let Some(window) = app.get_webview_window("main") {
                     services::macos::configure_dictation_window(&window)?;
-                    services::macos::set_settings_appearance(&window,
-                        commands::settings::get_settings_sync(app.handle())?.dark_mode_enabled)?;
-                    window_vibrancy::apply_vibrancy(&window,
-                        window_vibrancy::NSVisualEffectMaterial::Popover,
-                        Some(window_vibrancy::NSVisualEffectState::Active), Some(14.0))?;
+                    let dark = commands::settings::get_settings_sync(app.handle())?.dark_mode_enabled;
+                    services::macos::apply_window_material(&window, dark, 14.0)?;
                 }
             }
             // Initialize VAD session manager
@@ -465,11 +459,8 @@ pub fn run() {
             if let Ok(tray_menu_wnd) = tray_menu_builder.build() {
                 #[cfg(target_os = "macos")]
                 {
-                    services::macos::set_settings_appearance(&tray_menu_wnd,
-                        commands::settings::get_settings_sync(app.handle())?.dark_mode_enabled)?;
-                    window_vibrancy::apply_vibrancy(&tray_menu_wnd,
-                        window_vibrancy::NSVisualEffectMaterial::Popover,
-                        Some(window_vibrancy::NSVisualEffectState::Active), Some(12.0))?;
+                    let dark = commands::settings::get_settings_sync(app.handle())?.dark_mode_enabled;
+                    services::macos::apply_window_material(&tray_menu_wnd, dark, 12.0)?;
                 }
                 let ever_focused = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                 let w_ref = tray_menu_wnd.clone();
@@ -542,7 +533,16 @@ pub fn run() {
                 }
             }
 
-            // Configure autostart based on user setting
+            // Migrate once on macOS; thereafter the OS is the source of truth.
+            #[cfg(target_os = "macos")]
+            {
+                let enabled = commands::settings::get_settings_sync(app.handle())?.autostart_enabled;
+                if let Err(error) = services::login_item::migrate(app.handle(), enabled) {
+                    eprintln!("Login-item migration failed: {}", error);
+                }
+            }
+            // Preserve the existing startup integration on other platforms.
+            #[cfg(not(target_os = "macos"))]
             {
                 let settings = commands::settings::get_settings_sync(&app.handle())
                     .unwrap_or_default();
@@ -584,6 +584,10 @@ pub fn run() {
                     
                     // Show window after positioning (prevents flash) if not starting hidden
                     if !start_hidden {
+                        if let Err(error) = commands::settings::wait_for_frontend(window_clone.app_handle(), "main").await {
+                            eprintln!("Main window initialization failed: {}", error);
+                            return;
+                        }
                         let _ = window_clone.show();
                     }
                 });
@@ -670,6 +674,8 @@ pub fn run() {
             commands::open_settings_window,
             commands::exit_app,
             commands::tray_menu_ready,
+            commands::frontend_ready,
+            commands::present_tray_menu,
             show_main_context_menu,
             commands::toggle_main_window,
             commands::toggle_compact_mode,
@@ -679,6 +685,7 @@ pub fn run() {
             commands::get_latest_release_tag,
             commands::update_settings_size,
             commands::update_main_material_bounds,
+            commands::update_main_cursor,
             commands::update_tray_menu_size,
             commands::start_streaming_transcription,
             commands::send_streaming_audio,
@@ -688,6 +695,7 @@ pub fn run() {
             commands::vad::vad_stop_session,
             commands::vad::vad_destroy_session,
             commands::set_autostart_enabled,
+            commands::get_autostart_enabled,
             commands::open_transcript_overlay,
             commands::close_transcript_overlay,
             commands::update_transcript_overlay,

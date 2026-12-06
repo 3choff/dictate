@@ -20,6 +20,7 @@ let isSavingSettings = false;
 let currentSection = 'general';
 let sections = {}; // Will be initialized after i18n
 
+let settingsPresentationReady = false;
 let settingsSizeTimer;
 function scheduleSettingsSize() {
     clearTimeout(settingsSizeTimer);
@@ -27,6 +28,7 @@ function scheduleSettingsSize() {
 }
 
 function measureSettingsSize() {
+    if (!settingsPresentationReady) return;
     const content = document.querySelector('.settings-content');
     const footer = document.querySelector('.settings-footer');
     const container = document.getElementById('content-container');
@@ -59,6 +61,7 @@ function measureSettingsSize() {
     }
     const top = document.querySelector('.top-bar').getBoundingClientRect().height;
     const height = Math.ceil(top + tallest + parseFloat(padding.paddingTop) + parseFloat(padding.paddingBottom) + 4);
+    document.documentElement.classList.remove('window-initializing');
     invoke('update_settings_size', { width: Math.ceil(document.body.getBoundingClientRect().width), height })
         .catch(error => console.error('Failed to size settings:', error));
 }
@@ -282,6 +285,12 @@ async function loadSettings(loadedSettings) {
     isLoadingSettings = true;
     try {
         const settings = loadedSettings || await invoke('get_settings');
+        if (/Mac/i.test(navigator.platform)) {
+            settings.autostart_enabled = await invoke('get_autostart_enabled').catch(error => {
+                console.error('Failed to read login-item status:', error);
+                return false;
+            });
+        }
         
         const normalizedSettings = {
             provider: settings.api_service || 'groq',
@@ -336,7 +345,7 @@ async function loadSettings(loadedSettings) {
         const theme = normalizedSettings.darkModeEnabled ? 'dark' : 'light';
         document.documentElement.setAttribute('data-theme', theme);
         if (invoke) {
-            invoke('apply_theme', { theme });
+            await invoke('apply_theme', { theme });
         }
         
         console.log('[Settings] Loaded settings:', {
@@ -649,9 +658,22 @@ document.addEventListener('DOMContentLoaded', async () => {
     createSections();
     
     initializeUI();
+    if (/Mac/i.test(navigator.platform)) {
+        window.addEventListener('focus', async () => {
+            try {
+                const enabled = await invoke('get_autostart_enabled');
+                sections.ui.autostartToggle.setValue(enabled);
+            } catch (error) {
+                console.error('Failed to refresh login-item status:', error);
+            }
+        });
+    }
     await loadSettings(settings);
     initializeCustomSelects();
     await document.fonts.ready;
+    document.body.getBoundingClientRect();
+    document.documentElement.classList.remove("window-initializing");
+    settingsPresentationReady = true;
     scheduleSettingsSize();
     // Provider and language choices can change which fields are displayed.
     document.addEventListener('change', scheduleSettingsSize);

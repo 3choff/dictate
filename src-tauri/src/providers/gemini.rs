@@ -183,7 +183,7 @@ pub async fn transcribe_verbose(
 pub async fn transcribe_specialized_verbose(
     audio_data: Vec<u8>,
     api_key: String,
-    _language: Option<String>,
+    language: Option<String>,
     smart_transcription: Option<bool>,
 ) -> Result<String, Box<dyn std::error::Error>> {
     if audio_data.len() < 100 {
@@ -213,7 +213,8 @@ pub async fn transcribe_specialized_verbose(
         ],
         "generation_config": {
             "transcription_config": {
-                "mode": mode
+                "mode": mode,
+                "language_codes": language.as_ref().into_iter().collect::<Vec<_>>()
             }
         }
     });

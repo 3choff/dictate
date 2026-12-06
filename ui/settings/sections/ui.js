@@ -16,7 +16,8 @@ export class UISection {
         ]);
         this.startHiddenToggle = new ToggleSwitch('start-hidden', i18n.t('interface.startHidden'));
         this.closeToTrayToggle = new ToggleSwitch('close-to-tray', i18n.t('interface.closeToTray'));
-        this.autostartToggle = new ToggleSwitch('autostart-enabled', i18n.t('interface.autostart'));
+        this.autostartToggle = new ToggleSwitch('autostart-enabled', /Mac/i.test(navigator.platform)
+            ? 'Launch at login' : i18n.t('interface.autostart'));
         this.transcriptOverlayToggle = new ToggleSwitch('show-transcript-overlay', i18n.t('interface.transcriptOverlay', 'Transcript Overlay'));
         
         this.languageField = new SelectField('app-language-select', i18n.t('interface.language'), [
@@ -125,7 +126,9 @@ export class UISection {
         if (autostartToggleElement) {
             const labelElement = autostartToggleElement.closest('.toggle-row')?.querySelector('.toggle-label');
             if (labelElement) {
-                new Tooltip(i18n.t('interface.tooltips.autostart'), 'top').attachTo(labelElement);
+                new Tooltip(/Mac/i.test(navigator.platform)
+                    ? 'Open Dictate automatically when you log in to macOS'
+                    : i18n.t('interface.tooltips.autostart'), 'top').attachTo(labelElement);
             }
             
             autostartToggleElement.addEventListener('change', (e) => {
@@ -207,6 +210,12 @@ export class UISection {
                 .catch((error) => {
                     console.error('Failed to set autostart:', error);
                     this.autostartToggle.setValue(!enabled);
+                    if (/Mac/i.test(navigator.platform)) {
+                        window.alert(String(error));
+                        window.__TAURI__.core.invoke('get_autostart_enabled')
+                            .then(actual => this.autostartToggle.setValue(actual))
+                            .catch(() => {});
+                    }
                 });
         }
     }

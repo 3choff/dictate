@@ -30,6 +30,7 @@ body.transitioning.compact-exit {
 html.macos-vibrancy .container,
 html.macos-vibrancy body.compact-mode:not(.compact-idle) .compact-handle {
     background-color: transparent;
+    box-shadow: none;
 }
 
 .container {
@@ -299,9 +300,16 @@ body:has(.mic-button.recording) .container:not([data-visualization="glowing_wave
     background: var(--secondary-bg);
 } */
 
-/* Faster shimmer transition for the microphone button specifically */
-.mic-button-wrapper.focus-gradient-border::after {
+/* Drive microphone hover explicitly, including on nonactivating macOS panels.
+   Recording overrides hover. A stop resets the border until the next entry. */
+body .mic-button-wrapper.focus-gradient-border::after {
+    background-position: 0% 0%;
     transition-duration: 0.4s;
+}
+
+body:not(.compact-mode) .mic-button-wrapper.focus-gradient-border.microphone-hover:not(.shimmer-reset)::after,
+body:not(.compact-mode) .mic-button-wrapper.focus-gradient-border:has(.recording)::after {
+    background-position: 100% 100%;
 }
 
 .mic-button.pressed {
@@ -510,9 +518,9 @@ body.compact-mode .mic-button-wrapper {
     border-radius: 50% !important;
 }
 
-/* Keep compact mode borderless while idle; recording retains the shared shimmer. */
-body.compact-mode .mic-button-wrapper.focus-gradient-border:not(.active):not(:has(.recording)):not(:has(.loading))::after {
-    opacity: 0;
+/* Compact microphone controls stay borderless in every recording/hover state. */
+body.compact-mode .mic-button-wrapper.focus-gradient-border::after {
+    display: none;
 }
 
 /* body.compact-mode .mic-button-wrapper.active {

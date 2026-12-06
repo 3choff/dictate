@@ -48,9 +48,20 @@ this app's transcription is not necessarily local.
 
 ## Platform behavior
 
+- On macOS 13+, the installed app uses `SMAppService.mainApp` for Open at Login.
+  The first installed launch migrates the old preference and removes only
+  Dictate's legacy LaunchAgents. Later launches respect System Settings; the
+  selector reads native status and refreshes when Settings regains focus.
+  Development executables cannot register themselves as application login items.
+  Login startup is independent of staying open to receive dictation shortcuts.
 - Settings, the main window, transcript bubble, and shared context menu use
-  native Popover vibrancy on macOS. Rounded native material bounds follow the
-  compact handle/pill and transcript bubble; Windows keeps its existing surface.
+  native Liquid Glass on macOS 26+, with Popover vibrancy on older versions.
+  Rounded clipping follows the compact handle/pill and transcript bubble.
+  The nonactivating dictation panels override private AppKit appearance queries
+  to draw active glass without taking keyboard focus. Future macOS changes may
+  require revisiting those guarded overrides.
+- Windows wait for their initial theme, layout, and material preparation before
+  appearing. Initial presentation suppresses color transitions.
 - Settings measures all sections after loading settings and fonts, sizing to the
   tallest section within the monitor's usable work area.
 - The shared transcript overlay initially grows in width to 480 logical pixels,
@@ -63,6 +74,9 @@ this app's transcription is not necessarily local.
   direct insertion-point bounds are unavailable. Its fallback is below the main
   window, or above when space below is insufficient. Detection-state diagnostics
   use the `[macOS overlay caret]` prefix without logging document text.
+  Electron accessibility is requested when needed, including empty composer
+  marker bounds. Temporary failures after transcript commits retain a successful
+  caret anchor for the same destination app and recording session.
   The overlay is prepared hidden at startup because WebView creation activates
   the app. Later displays use `orderFrontRegardless` on AppKit's main thread,
   avoiding Tauri's focus-requesting generic show path.

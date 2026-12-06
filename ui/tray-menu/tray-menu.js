@@ -82,7 +82,6 @@ async function init() {
         }
     });
 
-    await safeInvoke('tray_menu_ready');
 
     const settings = await safeInvoke('get_settings');
     const theme = (settings?.dark_mode_enabled !== false) ? 'dark' : 'light';
@@ -90,7 +89,9 @@ async function init() {
 
     applyLabels();
 
-    scheduleSendMenuSize();
+    await document.fonts.ready;
+    await sendMenuSize();
+    document.documentElement.classList.remove("window-initializing");
     try {
         const menu = document.querySelector('.menu');
         if (menu && window.ResizeObserver) {
@@ -124,6 +125,17 @@ async function init() {
         await safeHide();
         await safeInvoke('exit_app');
     });
+    window.__presentTrayMenu = async () => {
+        if (!window.__TRAY_PRESENT_REQUESTED__) return;
+        window.__TRAY_PRESENT_REQUESTED__ = false;
+        applyLabels();
+        await sendMenuSize();
+        document.querySelector('.menu').getBoundingClientRect();
+        document.documentElement.classList.remove('window-initializing');
+        await safeInvoke('present_tray_menu');
+    };
+    await window.__presentTrayMenu();
+
 }
 
 init();

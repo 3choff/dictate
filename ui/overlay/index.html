@@ -2,6 +2,11 @@
 <html>
 <head>
     <meta charset="UTF-8">
+    <script>
+        document.documentElement.classList.add('window-initializing');
+        if (/Mac/i.test(navigator.platform)) document.documentElement.classList.add('macos-vibrancy');
+    </script>
+    <style>html.window-initializing *, html.window-initializing *::before, html.window-initializing *::after { transition: none !important; }</style>
     <title>Transcript Overlay</title>
     <style>
         * {
@@ -144,7 +149,7 @@
         if (/Mac/i.test(navigator.platform)) {
             document.documentElement.classList.add('macos-vibrancy');
             const { invoke } = window.__TAURI__.core;
-            invoke('get_settings').then(settings => {
+            window.__overlayThemeReady = invoke('get_settings').then(settings => {
                 document.documentElement.dataset.theme = settings.dark_mode_enabled ? 'dark' : 'light';
             });
             let previous = '';
@@ -153,7 +158,7 @@
                 const rect = textEl.getBoundingClientRect();
                 const bounds = { x: rect.x, y: rect.y, width: Math.max(1, rect.width),
                     height: Math.max(1, rect.height), radius: 12,
-                    shown: container.classList.contains('visible') };
+                    shown: container.classList.contains('visible') || Boolean(transcript.textContent) };
                 const signature = JSON.stringify(bounds);
                 if (!pending && signature !== previous) {
                     pending = true;
@@ -167,11 +172,26 @@
         }
 
         // Expose global functions for Rust to call via window.eval()
-        window.__updateOverlayText__ = function(text) {
+        let textUpdateVersion = 0;
+        window.__updateOverlayText__ = async function(text) {
+            const version = ++textUpdateVersion;
             if (text && text.trim()) {
                 clearTimeout(clearTimer);
                 transcript.textContent = text;
                 sizeTranscript();
+                if (/Mac/i.test(navigator.platform) && !container.classList.contains('visible')) {
+                    const rect = textEl.getBoundingClientRect();
+                    try {
+                        await window.__TAURI__.core.invoke('update_main_material_bounds', {
+                            x: rect.x, y: rect.y, width: Math.max(1, rect.width),
+                            height: Math.max(1, rect.height), radius: 12, shown: true
+                        });
+                    } catch (error) {
+                        console.error('Failed to prepare overlay material:', error);
+                        return;
+                    }
+                    if (version !== textUpdateVersion) return;
+                }
                 container.classList.add('visible');
                 if (!scrollFrame) scrollFrame = requestAnimationFrame(followTranscript);
             } else {
@@ -180,6 +200,7 @@
         };
 
         window.__clearOverlayText__ = function() {
+            ++textUpdateVersion;
             clearTimeout(clearTimer);
             cancelAnimationFrame(scrollFrame);
             scrollFrame = null;
@@ -196,6 +217,14 @@
                 viewport.classList.remove('scrolled');
             }, 200);
         };
+
+        (async () => {
+            await window.__overlayThemeReady;
+            await document.fonts.ready;
+            textEl.getBoundingClientRect();
+            document.documentElement.classList.remove('window-initializing');
+            await window.__TAURI__.core.invoke('frontend_ready');
+        })().catch(error => console.error('Overlay initialization failed:', error));
 
         // Also listen for Tauri events as a secondary mechanism
         if (window.__TAURI__ && window.__TAURI__.event) {

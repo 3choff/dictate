@@ -191,7 +191,8 @@ pub async fn start_streaming(
                 "responseModalities": ["TEXT"]
             },
             "inputAudioTranscription": {
-                "mode": mode
+                "mode": mode,
+                "languageCodes": language.as_ref().into_iter().collect::<Vec<_>>()
             }
         }
     });
