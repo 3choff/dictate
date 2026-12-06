@@ -5,6 +5,9 @@
     <script>
         document.documentElement.classList.add('window-initializing');
         if (/Mac/i.test(navigator.platform)) document.documentElement.classList.add('macos-vibrancy');
+        if (window.__TAURI__?.window?.getCurrentWindow().label === 'error_overlay') {
+            document.documentElement.classList.add('message-overlay');
+        }
     </script>
     <style>html.window-initializing *, html.window-initializing *::before, html.window-initializing *::after { transition: none !important; }</style>
     <title>Transcript Overlay</title>
@@ -85,6 +88,16 @@
         }
         html.macos-vibrancy[data-theme="light"] #transcript-text {
             color: #161616;
+        }
+        html.message-overlay body { align-items: flex-start; }
+        html.message-overlay #transcript-container { opacity: 1; width: 100%; }
+        html.message-overlay #transcript-text { width: 100%; }
+        html.message-overlay #transcript-viewport {
+            height: auto;
+            max-height: none;
+            overflow-y: auto;
+            -webkit-mask-image: none;
+            mask-image: none;
         }
     </style>
 </head>
@@ -216,6 +229,38 @@
                 viewport.scrollTop = 0;
                 viewport.classList.remove('scrolled');
             }, 200);
+        };
+
+        let messageVersion = 0;
+        let messageTimer;
+        window.__showErrorMessage__ = async function(message, duration) {
+            const version = ++messageVersion;
+            clearTimeout(messageTimer);
+            const { invoke } = window.__TAURI__.core;
+            transcript.textContent = message;
+            textEl.style.width = '100%';
+            viewport.style.height = 'auto';
+            viewport.style.maxHeight = 'none';
+            viewport.scrollTop = 0;
+            const requestedHeight = Math.ceil(transcript.getBoundingClientRect().height + 40);
+            try {
+                const height = await invoke('prepare_error_message', { height: requestedHeight });
+                if (version !== messageVersion) return;
+                viewport.style.maxHeight = `${Math.max(1, height - 40)}px`;
+                if (/Mac/i.test(navigator.platform)) {
+                    const rect = textEl.getBoundingClientRect();
+                    await invoke('update_main_material_bounds', {
+                        x: rect.x, y: rect.y, width: rect.width, height: rect.height, radius: 12, shown: true
+                    });
+                }
+                if (version !== messageVersion) return;
+                await invoke('set_error_overlay_visible', { visible: true });
+                messageTimer = setTimeout(() => {
+                    invoke('set_error_overlay_visible', { visible: false }).catch(console.error);
+                }, duration);
+            } catch (error) {
+                console.error('Failed to display message:', error);
+            }
         };
 
         (async () => {

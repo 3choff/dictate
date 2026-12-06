@@ -12,6 +12,44 @@ thread_local! {
     static INPUT: RefCell<Option<Enigo>> = const { RefCell::new(None) };
 }
 
+// Native playback avoids WebKit restarting/interruption of HTML audio when
+// microphone capture switches the underlying macOS audio session.
+thread_local! {
+    static AUDIO_CUES: RefCell<Option<[tauri_nspanel::objc2::rc::Retained<tauri_nspanel::objc2_app_kit::NSSound>; 2]>> =
+        const { RefCell::new(None) };
+}
+
+pub async fn play_audio_cue(app: &tauri::AppHandle, cue: &str) -> Result<f64, String> {
+    let index = match cue {
+        "start" => 0,
+        "stop" => 1,
+        _ => return Err("Unknown audio cue".into()),
+    };
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        use tauri_nspanel::{objc2::AnyThread, objc2_app_kit::NSSound, objc2_foundation::NSData};
+        let result = AUDIO_CUES.with(|cached| {
+            let mut cached = cached.borrow_mut();
+            if cached.is_none() {
+                let start = NSData::with_bytes(include_bytes!("../../assets/audio/beep.mp3"));
+                let stop = NSData::with_bytes(include_bytes!("../../assets/audio/clack.mp3"));
+                *cached = Some([
+                    NSSound::initWithData(NSSound::alloc(), &start).ok_or("Unable to decode start cue")?,
+                    NSSound::initWithData(NSSound::alloc(), &stop).ok_or("Unable to decode stop cue")?,
+                ]);
+            }
+            let sounds = cached.as_ref().ok_or("Audio cues are unavailable")?;
+            for sound in sounds { sound.stop(); }
+            let sound = &sounds[index];
+            sound.setLoops(false);
+            if !sound.play() { return Err("Unable to play audio cue".to_string()); }
+            Ok((sound.duration() * 1000.0).clamp(0.0, 2000.0))
+        });
+        let _ = tx.send(result);
+    }).map_err(|error| error.to_string())?;
+    rx.await.map_err(|error| error.to_string())?
+}
+
 pub struct MacInput {
     app: tauri::AppHandle,
     modifiers: CGEventFlags,
@@ -400,7 +438,7 @@ pub fn apply_window_material(
     let host = unsafe { &*(pointer as *const NSView) };
     let effect = window_material_view(host).ok_or("Missing window material")?;
     host.setWantsLayer(true);
-    if matches!(window.label(), "main" | "transcript_overlay") {
+    if matches!(window.label(), "main" | "transcript_overlay" | "error_overlay") {
         update_panel_material_bounds(host, &effect, host.bounds(), radius);
     } else {
         host.layer().ok_or("Missing material clip layer")?.setMasksToBounds(true);

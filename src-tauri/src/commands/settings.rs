@@ -707,7 +707,7 @@ const DEFAULT_MAIN_WINDOW_WIDTH: f64 = 145.0;
 /// Follow the animated web surface inside its transparent native host.
 #[tauri::command]
 pub async fn update_main_material_bounds(window: tauri::WebviewWindow, x: f64, y: f64, width: f64, height: f64, radius: f64, shown: Option<bool>) -> Result<(), String> {
-    if !["main", "transcript_overlay"].contains(&window.label()) || ![x, y, width, height, radius].iter().all(|v| v.is_finite()) || width <= 0.0 || height <= 0.0 || radius < 0.0 {
+    if !["main", "transcript_overlay", "error_overlay"].contains(&window.label()) || ![x, y, width, height, radius].iter().all(|v| v.is_finite()) || width <= 0.0 || height <= 0.0 || radius < 0.0 {
         return Err("Invalid main material bounds".into());
     }
     #[cfg(target_os = "macos")]
@@ -1030,7 +1030,7 @@ pub async fn apply_theme(app: AppHandle, theme: String) -> Result<(), String> {
     }
 
     #[cfg(target_os = "macos")]
-    for label in ["tray_menu", "transcript_overlay"] {
+    for label in ["tray_menu", "transcript_overlay", "error_overlay"] {
         if let Some(window) = app.get_webview_window(label) {
             let _ = window.eval(&script);
             let dark = theme == "dark";
@@ -1176,6 +1176,86 @@ pub async fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<(), 
 // ============================================================================
 // Transcript Overlay Window Commands
 // ============================================================================
+
+#[tauri::command]
+pub async fn play_audio_cue(app: AppHandle, cue: String) -> Result<f64, String> {
+    #[cfg(target_os = "macos")]
+    { crate::services::macos::play_audio_cue(&app, &cue).await }
+    #[cfg(not(target_os = "macos"))]
+    { let _ = (app, cue); Err("Native audio cues require macOS".into()) }
+}
+
+/// Prepare message presentation at startup so showing an error cannot activate
+/// the app by creating a new WebView while the user is typing elsewhere.
+pub fn prepare_error_overlay(app: &AppHandle) -> Result<(), String> {
+    let window = tauri::WebviewWindowBuilder::new(
+        app, "error_overlay", tauri::WebviewUrl::App("../overlay/index.html".into()),
+    )
+    .title("Dictate message")
+    .inner_size(504.0, 132.0)
+    .resizable(false).decorations(false).shadow(false).transparent(true)
+    .visible(false).skip_taskbar(true).always_on_top(true).focusable(false).focused(false)
+    .build().map_err(|error| error.to_string())?;
+    #[cfg(target_os = "macos")]
+    {
+        crate::services::macos::configure_dictation_window(&window).map_err(|error| error.to_string())?;
+        crate::services::macos::apply_window_material(&window, get_settings_sync(app)?.dark_mode_enabled, 12.0)?;
+        let pointer = window.ns_view().map_err(|error| error.to_string())?;
+        let host = unsafe { &*(pointer as *const tauri_nspanel::NSView) };
+        if let Some(effect) = crate::services::macos::window_material_view(host) {
+            effect.setHidden(true);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn show_error_overlay(app: AppHandle, message: String, duration: u64) -> Result<(), String> {
+    let window = app.get_webview_window("error_overlay").ok_or("Message overlay is unavailable")?;
+    wait_for_frontend(&app, "error_overlay").await?;
+    let script = format!("window.__showErrorMessage__({}, {});", serde_json::to_string(&message).map_err(|error| error.to_string())?, duration);
+    window.eval(&script).map_err(|error| error.to_string())
+}
+
+/// Size before showing so a message gets its full height from the first frame.
+#[tauri::command]
+pub async fn prepare_error_message(app: AppHandle, window: tauri::WebviewWindow, height: f64) -> Result<f64, String> {
+    if window.label() != "error_overlay" || !height.is_finite() || height <= 0.0 {
+        return Err("Invalid message overlay dimensions".into());
+    }
+    let main = app.get_webview_window("main").ok_or("Main window is unavailable")?;
+    let monitor = main.current_monitor().map_err(|error| error.to_string())?.ok_or("No monitor found")?;
+    let scale = monitor.scale_factor();
+    let area = monitor.work_area();
+    let margin = 8.0 * scale;
+    let width = 504.0_f64.min((area.size.width as f64 - margin * 2.0) / scale).max(1.0);
+    let height = height.min((area.size.height as f64 - margin * 2.0) / scale).max(1.0);
+    let position = main.outer_position().map_err(|error| error.to_string())?;
+    let size = main.outer_size().map_err(|error| error.to_string())?;
+    let left = area.position.x as f64 + margin;
+    let top = area.position.y as f64 + margin;
+    let right = area.position.x as f64 + area.size.width as f64 - margin;
+    let bottom = area.position.y as f64 + area.size.height as f64 - margin;
+    let x = (position.x as f64 + (size.width as f64 - width * scale) / 2.0)
+        .clamp(left, (right - width * scale).max(left));
+    let below = position.y as f64 + size.height as f64 + 8.0 * scale;
+    let above = position.y as f64 - height * scale - 8.0 * scale;
+    let y = if below + height * scale <= bottom { below } else { above };
+    window.set_size(tauri::LogicalSize::new(width, height)).map_err(|error| error.to_string())?;
+    window.set_position(tauri::PhysicalPosition::new(x.round() as i32,
+        y.clamp(top, (bottom - height * scale).max(top)).round() as i32)).map_err(|error| error.to_string())?;
+    Ok(height)
+}
+
+#[tauri::command]
+pub async fn set_error_overlay_visible(window: tauri::WebviewWindow, visible: bool) -> Result<(), String> {
+    if window.label() != "error_overlay" { return Err("Invalid message window".into()); }
+    if !visible { return window.hide().map_err(|error| error.to_string()); }
+    #[cfg(target_os = "macos")]
+    { crate::services::macos::show_panel_without_focus(&window).await }
+    #[cfg(not(target_os = "macos"))]
+    { window.show().map_err(|error| error.to_string()) }
+}
 
 /// Logical overlay dimensions (in CSS pixels)
 // 480px text bubble, four 22.4px lines, 16px inner padding,

@@ -420,6 +420,9 @@ pub fn run() {
                     services::macos::apply_window_material(&window, dark, 14.0)?;
                 }
             }
+            if let Err(error) = commands::settings::prepare_error_overlay(app.handle()) {
+                eprintln!("Failed to prepare message overlay: {}", error);
+            }
             // Initialize VAD session manager
             let vad_manager = vad::VadSessionManager::new(app.handle().clone());
             app.manage(vad_manager);
@@ -697,6 +700,10 @@ pub fn run() {
             commands::set_autostart_enabled,
             commands::get_autostart_enabled,
             commands::open_transcript_overlay,
+            commands::show_error_overlay,
+            commands::play_audio_cue,
+            commands::prepare_error_message,
+            commands::set_error_overlay_visible,
             commands::close_transcript_overlay,
             commands::update_transcript_overlay,
             commands::reposition_transcript_overlay,

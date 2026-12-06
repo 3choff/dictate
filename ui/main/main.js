@@ -4,7 +4,6 @@ import { AudioCaptureManager } from './audio/audio-capture.js';
 import { createProvider } from './providers/provider-factory.js';
 
 import { RecordingSession } from './recording-session.js';
-import { Tooltip } from '../shared/tooltip.js';
 import { PRESET_PROMPTS } from '../shared/prompts.js';
 import { i18n } from '../shared/i18n.js';
 
@@ -19,10 +18,11 @@ const { listen } = window.__TAURI__?.event || {};
 const { getCurrentWindow } = window.__TAURI__?.window || {};
 
 listen('gemini-dictation-warning', event => {
-    showTemporaryTooltip(micButton, String(event.payload), 10000);
+    showErrorOverlay(String(event.payload), 5000);
 });
 
 let isRecording = false;
+let recordingStartId = 0;
 
 // Unified audio capture manager
 const audioCaptureManager = new AudioCaptureManager();
@@ -101,9 +101,6 @@ mainContainer?.addEventListener('pointerdown', (event) => {
     });
 });
 
-// Tooltip for temporary notifications (shared component)
-let temporaryTooltipInstance = null;
-let temporaryTooltipTimeout = null;
 
 // API key and insertion mode will be loaded from settings
 let GROQ_API_KEY = '';
@@ -136,8 +133,10 @@ let SHOW_TRANSCRIPT_OVERLAY = true;
 // Audio cues (loaded at startup)
 let beepSound = null;
 let clackSound = null;
+let startCueFinished = Promise.resolve();
 
 function loadAudioCues() {
+    if (/Mac/i.test(navigator.platform)) return;
     try {
         // main/index.html -> assets are at ../assets/
         beepSound = new Audio('../assets/audio/beep.mp3');
@@ -158,10 +157,17 @@ function loadAudioCues() {
 }
 
 function playBeep() {
+    startCueFinished = Promise.resolve();
     if (!AUDIO_CUES_ENABLED) return;
+
+    if (/Mac/i.test(navigator.platform)) {
+        startCueFinished = invoke('play_audio_cue', { cue: 'start' })
+            .then(duration => new Promise(resolve => setTimeout(resolve, duration)))
+            .catch(error => console.warn('Start cue failed:', error));
+        return;
+    }
     try {
         if (beepSound) {
-            // reset to start for rapid replays
             try { beepSound.currentTime = 0; } catch (_) {}
             beepSound.play().catch(() => {});
         }
@@ -170,6 +176,10 @@ function playBeep() {
 
 function playClack() {
     if (!AUDIO_CUES_ENABLED) return;
+    if (/Mac/i.test(navigator.platform)) {
+        invoke('play_audio_cue', { cue: 'stop' }).catch(error => console.warn('Stop cue failed:', error));
+        return;
+    }
     try {
         if (clackSound) {
             try { clackSound.currentTime = 0; } catch (_) {}
@@ -574,8 +584,7 @@ async function performRewrite() {
         const rewriteApiKey = rewriteApiKeyMap[REWRITE_PROVIDER];
         
         if (!rewriteApiKey) {
-            const tooltipAnchor = document.body.classList.contains('compact-mode') ? micButton : rewriteBtn;
-            showTemporaryTooltip(tooltipAnchor, i18n.t('main.apiKeyMissing'));
+            showErrorOverlay(i18n.t('main.apiKeyMissing'));
             console.warn(`API key not set for rewrite provider: ${REWRITE_PROVIDER}`);
             return;
         }
@@ -602,8 +611,7 @@ async function performRewrite() {
         // If text area is completely empty, nothing to rewrite
         if (!selectedText || !selectedText.trim()) {
             console.warn('No text available for rewrite');
-            const tooltipAnchor = document.body.classList.contains('compact-mode') ? micButton : rewriteBtn;
-            showTemporaryTooltip(tooltipAnchor, i18n.t('main.noTextSelected'));
+            showErrorOverlay(i18n.t('main.noTextSelected'));
             rewriteBtn.classList.remove('loading');
             return;
         }
@@ -629,6 +637,7 @@ async function performRewrite() {
         });
     } catch (error) {
         console.error('Text rewrite error:', error);
+        showErrorOverlay(String(error));
     } finally {
         rewriteBtn.classList.remove('loading');
         
@@ -695,6 +704,7 @@ async function toggleRecording() {
 }
 
 async function startRecording() {
+    const startId = ++recordingStartId;
     try {
         await invoke('ensure_input_permission');
         // Cancel any scheduled microphone release
@@ -721,8 +731,7 @@ async function startRecording() {
         
         const apiKey = apiKeyMap[API_SERVICE];
         if (!apiKey) {
-            showTemporaryTooltip(micButton, i18n.t('main.apiKeyMissing'));
-            throw new Error(`API key not configured for ${API_SERVICE}`);
+            throw new Error(i18n.t('main.apiKeyMissing'));
         }
         
         // Create provider instance
@@ -744,6 +753,12 @@ async function startRecording() {
             visualizer = new AudioVisualizer(barElements);
         }
         
+        if (/Mac/i.test(navigator.platform)) {
+            await startCueFinished;
+            // The user may release push-to-talk or stop while the cue plays.
+            if (!isRecording || startId !== recordingStartId) return;
+        }
+
         // Create and start recording session
         currentSession = new RecordingSession(provider, audioCaptureManager, visualizer);
         await currentSession.start();
@@ -777,51 +792,15 @@ async function startRecording() {
     } catch (error) {
         console.error('Error starting recording:', error);
         currentSession = null;
-        if (/Mac/i.test(navigator.platform)) {
-            showTemporaryTooltip(micButton, String(error), 10000);
-        }
+        showErrorOverlay(String(error), 5000);
         throw error;
     }
 }
 
-// Show a temporary tooltip notification on an element
-function showTemporaryTooltip(targetElement, message, duration = 3000) {
-    if (!targetElement) return;
-
-    // Remove existing tooltip visibility if present
-    hideTemporaryTooltip();
-
-    if (!temporaryTooltipInstance) {
-        temporaryTooltipInstance = new Tooltip(message, 'bottom');
-        // Create element manually to avoid mouseenter/mouseleave listeners from attachTo
-        const tooltipEl = temporaryTooltipInstance.createTooltipElement();
-        document.body.appendChild(tooltipEl);
-    } else {
-        temporaryTooltipInstance.setText(message);
-    }
-
-    const tooltipEl = document.getElementById(temporaryTooltipInstance.tooltipId);
-    if (tooltipEl) {
-        temporaryTooltipInstance.show(targetElement, tooltipEl);
-        // Auto-hide after specified duration
-        temporaryTooltipTimeout = setTimeout(() => {
-            hideTemporaryTooltip();
-        }, duration);
-    }
-}
-
-// Hide the active temporary tooltip
-function hideTemporaryTooltip() {
-    if (temporaryTooltipTimeout) {
-        clearTimeout(temporaryTooltipTimeout);
-        temporaryTooltipTimeout = null;
-    }
-    if (temporaryTooltipInstance) {
-        const tooltipEl = document.getElementById(temporaryTooltipInstance.tooltipId);
-        if (tooltipEl) {
-            temporaryTooltipInstance.hide(tooltipEl);
-        }
-    }
+// User-facing errors use a separate native surface, sized for the message.
+function showErrorOverlay(message, duration = 5000) {
+    invoke('show_error_overlay', { message, duration })
+        .catch(error => console.error('Failed to display message overlay:', error));
 }
 
 // Get display name for provider
@@ -844,8 +823,7 @@ function getProviderDisplayName(provider) {
 }
 
 async function stopRecording() {
-    // Hide temporary tooltip if showing
-    hideTemporaryTooltip();
+    ++recordingStartId;
     
     // Immediate UI feedback
     isRecording = false;
