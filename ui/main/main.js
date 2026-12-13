@@ -17,6 +17,21 @@ const { invoke } = window.__TAURI__?.core || {};
 const { listen } = window.__TAURI__?.event || {};
 const { getCurrentWindow } = window.__TAURI__?.window || {};
 
+listen('live-composition-warning', event => {
+    const { owner, message } = event.payload;
+    if (currentSession?.compositionOwner === owner) showErrorOverlay(message);
+});
+
+listen('live-composition-error', async event => {
+    const { owner, operation, message } = event.payload;
+    if (currentSession && currentSession.compositionOwner !== owner) return;
+    console.error('[Live composition] %s failed: %s', operation, message);
+    showErrorOverlay(message);
+    if (isRecording && currentSession?.compositionOwner === owner) {
+        await stopRecording('live composition ' + operation + ' failed');
+    }
+});
+
 listen('gemini-dictation-warning', event => {
     showErrorOverlay(String(event.payload), 5000);
 });
@@ -356,6 +371,7 @@ async function loadSettings() {
         CRISPERWHISPER_API_KEY = settings.crisperwhisper_api_key || '';
         API_SERVICE = settings.api_service || 'groq';
         INSERTION_MODE = settings.insertion_mode || 'typing';
+        if (INSERTION_MODE === 'live_composition' && !/Mac/i.test(navigator.platform)) INSERTION_MODE = 'typing';
         LANGUAGE = (settings.transcription_language || 'multilingual');
         TEXT_FORMATTED = (settings.text_formatted !== false);  // Default true
         SMART_TRANSCRIPTION_ENABLED = (settings.smart_transcription_enabled !== false); // Default true
@@ -365,7 +381,15 @@ async function loadSettings() {
         REWRITE_MODE = settings.rewrite_mode || 'grammar_correction';
         REWRITE_PROVIDER = settings.rewrite_provider || 'groq';
         CUSTOM_REWRITE_PROMPT = settings.custom_rewrite_prompt || '';
-        SHOW_TRANSCRIPT_OVERLAY = (settings.show_transcript_overlay !== false);  // Default true
+        const overlayWasEnabled = SHOW_TRANSCRIPT_OVERLAY;
+        // Keep the saved preference intact while native marked text is in use.
+        SHOW_TRANSCRIPT_OVERLAY = settings.show_transcript_overlay !== false
+            && INSERTION_MODE !== 'live_composition';
+        if (overlayWasEnabled && !SHOW_TRANSCRIPT_OVERLAY) {
+            ++overlayPositionRevision;
+            needsOverlayReposition = false;
+            await invoke('close_transcript_overlay').catch(() => {});
+        }
         
         console.log(`[Settings] Loaded: provider=${API_SERVICE} lang=${LANGUAGE} formatted=${TEXT_FORMATTED} voiceCmds=${VOICE_COMMANDS_ENABLED} audioCues=${AUDIO_CUES_ENABLED} pushToTalk=${PUSH_TO_TALK_ENABLED} rewriteMode=${REWRITE_MODE} groqKeySet=${Boolean(GROQ_API_KEY)} sambaKeySet=${Boolean(SAMBANOVA_API_KEY)} fireworksKeySet=${Boolean(FIREWORKS_API_KEY)} geminiKeySet=${Boolean(GEMINI_API_KEY)} mistralKeySet=${Boolean(MISTRAL_API_KEY)} deepgramKeySet=${Boolean(DEEPGRAM_API_KEY)} cartesiaKeySet=${Boolean(CARTESIA_API_KEY)}`);
         
@@ -705,6 +729,7 @@ async function toggleRecording() {
 
 async function startRecording() {
     const startId = ++recordingStartId;
+    let compositionOwner = null;
     try {
         await invoke('ensure_input_permission');
         // Cancel any scheduled microphone release
@@ -759,8 +784,16 @@ async function startRecording() {
             if (!isRecording || startId !== recordingStartId) return;
         }
 
+        if (INSERTION_MODE === 'live_composition') {
+            compositionOwner = await invoke('begin_live_composition');
+            if (!isRecording || startId !== recordingStartId) {
+                await invoke('end_live_composition', { owner: compositionOwner }).catch(() => {});
+                return;
+            }
+        }
+
         // Create and start recording session
-        currentSession = new RecordingSession(provider, audioCaptureManager, visualizer);
+        currentSession = new RecordingSession(provider, audioCaptureManager, visualizer, compositionOwner);
         await currentSession.start();
         
         // Auto-show window if it was hidden when dictation started
@@ -791,6 +824,7 @@ async function startRecording() {
         }
     } catch (error) {
         console.error('Error starting recording:', error);
+        if (compositionOwner) await invoke('end_live_composition', { owner: compositionOwner }).catch(() => {});
         currentSession = null;
         showErrorOverlay(String(error), 5000);
         throw error;
@@ -822,7 +856,8 @@ function getProviderDisplayName(provider) {
     return names[provider] || provider;
 }
 
-async function stopRecording() {
+async function stopRecording(reason = 'recording control') {
+    console.info('[Session] Stop requested:', reason);
     ++recordingStartId;
     
     // Immediate UI feedback
@@ -834,13 +869,17 @@ async function stopRecording() {
     status.textContent = i18n.t('main.pressToRecord');
 
     // Stop recording session (handles all cleanup)
-    if (currentSession) {
+    const stoppedSession = currentSession;
+    if (stoppedSession) {
         try {
-            await currentSession.stop();
+            await stoppedSession.stop();
+            if (stoppedSession.compositionOwner && stoppedSession.provider.getType() !== 'streaming') {
+                await invoke('end_live_composition', { owner: stoppedSession.compositionOwner }).catch(() => {});
+            }
         } catch (error) {
             console.error('Error stopping session:', error);
         }
-        currentSession = null;
+        if (currentSession === stoppedSession) currentSession = null;
     }
 
     // Schedule full cleanup to release mic after delay (keeps device warm for quick restart)

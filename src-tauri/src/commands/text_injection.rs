@@ -7,10 +7,8 @@ pub async fn insert_text(
     insertion_mode: String,
     app_handle: AppHandle,
 ) -> Result<(), String> {
-    match insertion_mode.as_str() {
-        "typing" => direct_typing::inject_text_native(&text, &app_handle),
-        "clipboard" | _ => clipboard_paste::insert_text_via_clipboard(&text, &app_handle),
-    }
+    let owner = crate::services::text_insertion::composition_owner(&app_handle, &insertion_mode).await?;
+    crate::services::text_insertion::insert(&app_handle, &text, &insertion_mode, owner.as_deref()).await
 }
 
 #[tauri::command]

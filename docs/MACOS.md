@@ -110,7 +110,7 @@ kept with its final result, so commands consumed by SMART can execute locally
 once. A subsequent speech-start signal also flushes an otherwise unfinalized
 command before accepting the next utterance. Longer non-command speech cancels
 partial command matches.
-Both modes use the selected typing/clipboard insertion method. No session-text
+Both modes use the selected insertion method. No whole-session text
 selection/replacement mechanism is used. If SMART revises earlier text without a
 recognized local command, that result is skipped with a warning; later commands
 and incremental text remain active. After a local command, a fresh server draft
@@ -132,3 +132,42 @@ monitor placement, transcript overlay, and launch-at-login using a packaged app.
 Repeat the affected workflows on Windows before merging. A macOS compilation
 check cannot validate Win32 code or Windows runtime behavior. Do not migrate user
 settings automatically or replace Windows shortcuts with Mac shortcuts globally.
+
+## Live composition input
+
+Settings → Customize → Insertion Mode includes **Live composition** on macOS.
+Clipboard and Typing remain available. Live composition suppresses the transcript
+overlay and disables its settings toggle. The saved overlay preference is
+restored when another insertion method is selected. Error overlays remain
+available in every input mode.
+
+1. Choose Live composition and click **Install Dictate Live**. Dictate installs
+   the bundled component in `~/Library/Input Methods`, enables it and selects it
+   automatically. If already installed, the same button reads **Activate Dictate Live**.
+2. If macOS switches keyboards, choose Dictate Live from the input menu in the app
+   where you want to dictate. If it is missing, add it in System Settings →
+   Keyboard → Text Input → Edit → +, search for Dictate Live, then click Add.
+   The initial Input Sources list shows only sources already added. macOS may
+   require logging out and back in
+   after the first installation.
+3. Focus an editable field and start dictation. Streaming providers that supply
+   interim results update native marked text. Final results replace that
+   composition. Batch providers insert their final results through the same
+   input method, without interim previews. When text is selected, interim
+   previews are deferred until the final result so editing commands preserve
+   the original selection.
+
+The input method is packaged only for macOS and built with the active Rust
+target's architecture using Apple's Swift compiler and InputMethodKit. Its
+control connection is a user-only Unix socket in the app's Application Support
+directory. Recording tokens bind each update to its original input session.
+Editing between utterances keeps the session open. Manual typing during a preview or switching the input client invalidates that session. A
+temporary marked selection is restored before voice-command key actions.
+If the editor loses a preview and Dictate cannot verify its contents, Dictate
+skips that update, displays a warning, and continues with final text only for
+the rest of the recording. Starting a new recording restores previews.
+
+Installing a newer component replaces only an existing component with Dictate
+Live's bundle identifier. Select another input source and then Dictate Live if
+macOS is still running the previous helper. macOS controls which input sources
+are permitted in secure/password fields.

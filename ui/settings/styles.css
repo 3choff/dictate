@@ -183,6 +183,14 @@ html.macos-vibrancy[data-theme="dark"] .settings-group-body {
     gap: 16px;
 }
 
+.toggle-row-disabled {
+    opacity: 0.5;
+}
+
+.toggle-switch input:disabled + .toggle-track {
+    cursor: not-allowed;
+}
+
 .toggle-label {
     font-size: 14px;
     color: var(--text-color);
@@ -1047,3 +1055,19 @@ html.macos-vibrancy[data-theme="dark"] .settings-group-body {
     margin-left: auto;
     margin-top: 0;
 }
+
+.live-composition-setup {
+    padding: 0 12px 12px;
+    font-size: 13px;
+    color: var(--text-secondary);
+}
+.live-composition-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.live-composition-actions button {
+    padding: 7px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border-color);
+    background: var(--secondary-bg);
+    color: var(--text-color);
+    cursor: pointer;
+}
+.live-composition-actions button:disabled { cursor: wait; opacity: 0.6; }

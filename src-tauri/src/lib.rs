@@ -406,6 +406,8 @@ pub fn run() {
         .manage(commands::settings::TrayMenuAnchorState(Mutex::new(None)))
         .manage(commands::settings::TrayMenuSizeState(Mutex::new(None)))
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            app.manage(services::composition::CompositionState::default());
             // AppKit-backed input initialization belongs on the main thread.
             #[cfg(not(target_os = "macos"))]
             app.manage(EnigoState(Mutex::new(Enigo::new(&EnigoSettings::default())?)));
@@ -663,6 +665,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::transcribe_audio_segment,
             commands::insert_text,
+            commands::begin_live_composition,
+            commands::end_live_composition,
+            commands::setup_live_composition,
             commands::ensure_input_permission,
             commands::compact_pointer_position,
             commands::select_all_text,

@@ -12,3 +12,6 @@ pub use text_rewrite::*;
 pub use text_injection::*;
 pub use streaming::*;
 pub use settings::*;
+
+pub mod live_composition;
+pub use live_composition::*;

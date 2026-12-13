@@ -10,7 +10,8 @@ export class GeneralSection {
     constructor() {
         this.insertionModeField = new SelectField('insertion-mode', i18n.t('general.insertionMode'), [
             { value: 'typing', label: i18n.t('general.typing') },
-            { value: 'clipboard', label: i18n.t('general.clipboard') }
+            { value: 'clipboard', label: i18n.t('general.clipboard') },
+            ...(/Mac/i.test(navigator.platform) ? [{ value: 'live_composition', label: 'Live composition' }] : [])
         ]);
         
         this.textFormattedToggle = new ToggleSwitch('text-formatted', i18n.t('general.textFormatted'));
@@ -64,6 +65,46 @@ export class GeneralSection {
         const outputBody = document.createElement('div');
         outputBody.className = 'settings-group-body';
         outputBody.appendChild(this.insertionModeField.render());
+        if (/Mac/i.test(navigator.platform)) {
+            const setup = document.createElement('div');
+            setup.id = 'live-composition-setup';
+            setup.className = 'live-composition-setup';
+            const instructions = document.createElement('p');
+            instructions.textContent = 'Dictate Live shows interim text as you speak with streaming models. Setup selects it as your macOS input source.';
+            const actions = document.createElement('div');
+            actions.className = 'live-composition-actions';
+            const status = document.createElement('p');
+            status.setAttribute('role', 'status');
+            const button = document.createElement('button');
+            button.type = 'button';
+            const invokeSetup = action => window.__TAURI__.core.invoke('setup_live_composition', { action });
+            const refreshButton = async () => {
+                button.disabled = true;
+                button.textContent = 'Checking…';
+                const installed = await invokeSetup('installed').catch(() => false);
+                button.textContent = installed ? 'Activate Dictate Live' : 'Install Dictate Live';
+                button.disabled = false;
+            };
+            button.addEventListener('click', async () => {
+                button.disabled = true;
+                status.textContent = 'Setting up Dictate Live…';
+                try {
+                    await invokeSetup('activate');
+                    button.textContent = 'Activate Dictate Live';
+                    button.disabled = false;
+                    status.textContent = 'Dictate Live selected. If another app switches keyboards, choose Dictate Live in its input menu.';
+                } catch (error) {
+                    status.textContent = String(error);
+                    await refreshButton();
+                } finally {
+                    document.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+            });
+            actions.appendChild(button);
+            refreshButton();
+            setup.append(instructions, actions, status);
+            outputBody.appendChild(setup);
+        }
         outputBody.appendChild(this.textFormattedToggle.render());
         outputBody.appendChild(smartToggleEl);
         outputBody.appendChild(this.audioCuesToggle.render());
@@ -85,7 +126,14 @@ export class GeneralSection {
         return section;
     }
 
+    updateCompositionSetup() {
+        const setup = document.getElementById('live-composition-setup');
+        if (setup) setup.hidden = this.insertionModeField.getValue() !== 'live_composition';
+    }
+
     initialize() {
+        document.getElementById('insertion-mode')?.addEventListener('change', () => this.updateCompositionSetup());
+        this.updateCompositionSetup();
         this.addTooltip('audio-cues-enabled', i18n.t('general.tooltips.audioCues'));
         this.addTooltip('text-formatted', i18n.t('general.tooltips.textFormatted'));
         this.addTooltip('smart-transcription-enabled', i18n.t('general.tooltips.smartTranscription'));
@@ -121,7 +169,10 @@ export class GeneralSection {
 
     loadValues(settings) {
         if (settings.insertionMode) {
-            this.insertionModeField.setValue(settings.insertionMode);
+            const mode = settings.insertionMode === 'live_composition' && !/Mac/i.test(navigator.platform)
+                ? 'typing' : settings.insertionMode;
+            this.insertionModeField.setValue(mode);
+            this.updateCompositionSetup();
         }
         if (settings.formatted !== undefined) {
             this.textFormattedToggle.setValue(settings.formatted);

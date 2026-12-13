@@ -18,6 +18,7 @@ export class UISection {
         this.closeToTrayToggle = new ToggleSwitch('close-to-tray', i18n.t('interface.closeToTray'));
         this.autostartToggle = new ToggleSwitch('autostart-enabled', /Mac/i.test(navigator.platform)
             ? 'Launch at login' : i18n.t('interface.autostart'));
+        this.transcriptOverlayPreference = true;
         this.transcriptOverlayToggle = new ToggleSwitch('show-transcript-overlay', i18n.t('interface.transcriptOverlay', 'Transcript Overlay'));
         
         this.languageField = new SelectField('app-language-select', i18n.t('interface.language'), [
@@ -118,6 +119,13 @@ export class UISection {
         // Add tooltip to close to tray toggle
         this.addTooltip('close-to-tray', i18n.t('interface.tooltips.closeToTray'));
         
+        document.getElementById('insertion-mode')?.addEventListener('change', () => {
+            this.updateTranscriptOverlayAvailability();
+        });
+        this.transcriptOverlayToggle.onChange(value => {
+            this.transcriptOverlayPreference = value;
+        });
+
         // Add tooltip to transcript overlay toggle
         this.addTooltip('show-transcript-overlay', i18n.t('interface.tooltips.transcriptOverlay', 'Show partial transcription as a subtitle overlay while recording'));
         
@@ -158,6 +166,16 @@ export class UISection {
         }
     }
 
+    updateTranscriptOverlayAvailability() {
+        const input = document.getElementById('show-transcript-overlay');
+        if (!input) return;
+        const liveComposition = /Mac/i.test(navigator.platform)
+            && document.getElementById('insertion-mode')?.value === 'live_composition';
+        input.disabled = liveComposition;
+        input.checked = liveComposition ? false : this.transcriptOverlayPreference;
+        input.closest('.toggle-row')?.classList.toggle('toggle-row-disabled', liveComposition);
+    }
+
     loadValues(settings) {
         this.visualizationField.setValue(settings.visualizationStyle || 'bars');
         if (settings.darkModeEnabled !== undefined) {
@@ -179,8 +197,9 @@ export class UISection {
             this.compactModeToggle.setValue(settings.compactMode);
         }
         if (settings.showTranscriptOverlay !== undefined) {
-            this.transcriptOverlayToggle.setValue(settings.showTranscriptOverlay);
+            this.transcriptOverlayPreference = settings.showTranscriptOverlay;
         }
+        this.updateTranscriptOverlayAvailability();
     }
 
     getValues() {
@@ -192,7 +211,8 @@ export class UISection {
             closeToTray: this.closeToTrayToggle.getValue(),
             autostartEnabled: this.autostartToggle.getValue(),
             appLanguage: this.languageField.getValue(),
-            showTranscriptOverlay: this.transcriptOverlayToggle.getValue()
+            // Save the user's preference even when the control is disabled.
+            showTranscriptOverlay: this.transcriptOverlayPreference
         };
     }
     

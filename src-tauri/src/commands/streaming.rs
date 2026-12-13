@@ -37,11 +37,12 @@ pub async fn start_streaming_transcription(
     voice_commands_enabled: Option<bool>,
     smart_transcription: Option<bool>,
 ) -> Result<String, String> {
+    let composition_owner = services::text_insertion::composition_owner(&app, &insertion_mode).await?;
     // Get or create streaming state
     let state = app.state::<StreamingState>();
     
     // Check if provider is supported
-    let session_id = format!("{}_{}", provider, chrono::Utc::now().timestamp());
+    let session_id = format!("{}_{}", provider, chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default());
     
     match provider.as_str() {
         "deepgram" => {
@@ -66,6 +67,7 @@ pub async fn start_streaming_transcription(
             
             // Spawn task to forward partial transcripts to overlay
             let app_partial = app.clone();
+            let partial_composition = composition_owner.clone();
             tokio::spawn(async move {
                 let noise_re = regex::Regex::new(r"\[.*?\]|\(.*?\)").unwrap();
                 let space_re = regex::Regex::new(r"\s+").unwrap();
@@ -73,6 +75,9 @@ pub async fn start_streaming_transcription(
                     let cleaned = noise_re.replace_all(&partial_text, " ");
                     let cleaned = space_re.replace_all(&cleaned, " ").trim().to_string();
                     
+                    let _ = services::text_insertion::composition_update(
+                        &app_partial, partial_composition.as_deref(), "partial", &cleaned,
+                    ).await;
                     if let Some(window) = app_partial.get_webview_window("main") {
                         let _ = window.emit("streaming-partial-transcript", &cleaned);
                     }
@@ -111,7 +116,7 @@ pub async fn start_streaming_transcription(
                         
                         // Execute command actions
                         for action in &processed.actions {
-                            if let Err(e) = execute_streaming_command_action(action, &app_clone).await {
+                            if let Err(e) = execute_streaming_command_action(action, &app_clone, composition_owner.as_deref()).await {
                                 eprintln!("[Voice Commands] Failed to execute action: {}", e);
                             }
                         }
@@ -130,12 +135,12 @@ pub async fn start_streaming_transcription(
                         };
                         
                         if !text_to_insert.is_empty() {
-                            let _ = insert_transcript_text(&text_to_insert, &insertion_mode, &app).await;
+                            let _ = insert_transcript_text(&text_to_insert, &insertion_mode, &app, composition_owner.as_deref()).await;
                         }
                     } else {
                         // No voice commands - insert directly with space
                         let transcript_with_space = format!("{} ", corrected_transcript);
-                        let _ = insert_transcript_text(&transcript_with_space, &insertion_mode, &app).await;
+                        let _ = insert_transcript_text(&transcript_with_space, &insertion_mode, &app, composition_owner.as_deref()).await;
                     }
                     
                     // Emit event to frontend for status update
@@ -145,6 +150,9 @@ pub async fn start_streaming_transcription(
                 }
                 
                 // Clean up session when done
+                let _ = services::text_insertion::composition_update(
+                    &app_clone, composition_owner.as_deref(), "end", "",
+                ).await;
                 let mut sessions = sessions_clone.lock().await;
                 sessions.remove(&session_id_clone);
             });
@@ -182,6 +190,7 @@ pub async fn start_streaming_transcription(
             
             // Spawn task to forward partial transcripts to overlay
             let app_partial = app.clone();
+            let partial_composition = composition_owner.clone();
             tokio::spawn(async move {
                 let noise_re = regex::Regex::new(r"\[.*?\]|\(.*?\)").unwrap();
                 let space_re = regex::Regex::new(r"\s+").unwrap();
@@ -189,6 +198,9 @@ pub async fn start_streaming_transcription(
                     let cleaned = noise_re.replace_all(&partial_text, " ");
                     let cleaned = space_re.replace_all(&cleaned, " ").trim().to_string();
                     
+                    let _ = services::text_insertion::composition_update(
+                        &app_partial, partial_composition.as_deref(), "partial", &cleaned,
+                    ).await;
                     if let Some(window) = app_partial.get_webview_window("main") {
                         let _ = window.emit("streaming-partial-transcript", &cleaned);
                     }
@@ -235,7 +247,7 @@ pub async fn start_streaming_transcription(
                         
                         // Execute command actions
                         for action in &processed.actions {
-                            if let Err(e) = execute_streaming_command_action(action, &app_clone).await {
+                            if let Err(e) = execute_streaming_command_action(action, &app_clone, composition_owner.as_deref()).await {
                                 eprintln!("[Voice Commands] Failed to execute action: {}", e);
                             }
                         }
@@ -254,12 +266,12 @@ pub async fn start_streaming_transcription(
                         };
                         
                         if !text_to_insert.is_empty() {
-                            let _ = insert_transcript_text(&text_to_insert, &insertion_mode, &app_clone).await;
+                            let _ = insert_transcript_text(&text_to_insert, &insertion_mode, &app_clone, composition_owner.as_deref()).await;
                         }
                     } else {
                         // No voice commands - insert directly with space
                         let transcript_with_space = format!("{} ", corrected_transcript);
-                        let _ = insert_transcript_text(&transcript_with_space, &insertion_mode, &app_clone).await;
+                        let _ = insert_transcript_text(&transcript_with_space, &insertion_mode, &app_clone, composition_owner.as_deref()).await;
                     }
                     
                     // Emit event to frontend for status update
@@ -269,6 +281,9 @@ pub async fn start_streaming_transcription(
                 }
                 
                 // Clean up session when done
+                let _ = services::text_insertion::composition_update(
+                    &app_clone, composition_owner.as_deref(), "end", "",
+                ).await;
                 let mut sessions = sessions_clone.lock().await;
                 sessions.remove(&session_id_clone);
             });
@@ -363,7 +378,7 @@ pub async fn start_streaming_transcription(
                             } else {
                                 corrected.clone()
                             };
-                            let _ = insert_transcript_text(&final_text, &insertion_mode, &app_clone).await;
+                            let _ = insert_transcript_text(&final_text, &insertion_mode, &app_clone, composition_owner.as_deref()).await;
                             
                             if let Some(window) = app_clone.get_webview_window("main") {
                                 let _ = window.emit("streaming-transcript", &corrected);
@@ -414,7 +429,7 @@ pub async fn start_streaming_transcription(
                                     
                                     let had_cmd = flush_voxtral_text(
                                         &buffer_text, leading, smart_format,
-                                        &insertion_mode, &app_clone, &voice_commands
+                                        &insertion_mode, &app_clone, &voice_commands, composition_owner.as_deref()
                                     ).await;
                                     if had_cmd {
                                         last_command_time = Some(tokio::time::Instant::now());
@@ -430,7 +445,7 @@ pub async fn start_streaming_transcription(
                                     
                                     let had_cmd = flush_voxtral_text(
                                         &buffer_text, leading, smart_format,
-                                        &insertion_mode, &app_clone, &voice_commands
+                                        &insertion_mode, &app_clone, &voice_commands, composition_owner.as_deref()
                                     ).await;
                                     if had_cmd {
                                         last_command_time = Some(tokio::time::Instant::now());
@@ -481,7 +496,7 @@ pub async fn start_streaming_transcription(
                                     
                                     let had_cmd = flush_voxtral_text(
                                         &buffer_text, leading, smart_format,
-                                        &insertion_mode, &app_clone, &voice_commands
+                                        &insertion_mode, &app_clone, &voice_commands, composition_owner.as_deref()
                                     ).await;
                                     if had_cmd {
                                         last_command_time = Some(tokio::time::Instant::now());
@@ -542,11 +557,14 @@ pub async fn start_streaming_transcription(
                     
                     flush_voxtral_text(
                         &buffer_text, leading, smart_format,
-                        &insertion_mode, &app_clone, &voice_commands
+                        &insertion_mode, &app_clone, &voice_commands, composition_owner.as_deref()
                     ).await;
                 }
                 
                 // Clean up session when done
+                let _ = services::text_insertion::composition_update(
+                    &app_clone, composition_owner.as_deref(), "end", "",
+                ).await;
                 let mut sessions = sessions_clone.lock().await;
                 sessions.remove(&session_id_clone);
             });
@@ -584,6 +602,7 @@ pub async fn start_streaming_transcription(
             
             // Spawn task to forward partial transcripts to overlay
             let app_partial = app.clone();
+            let partial_composition = composition_owner.clone();
             tokio::spawn(async move {
                 let noise_re = regex::Regex::new(r"\[.*?\]|\(.*?\)").unwrap();
                 let space_re = regex::Regex::new(r"\s+").unwrap();
@@ -591,6 +610,9 @@ pub async fn start_streaming_transcription(
                     let cleaned = noise_re.replace_all(&partial_text, " ");
                     let cleaned = space_re.replace_all(&cleaned, " ").trim().to_string();
                     
+                    let _ = services::text_insertion::composition_update(
+                        &app_partial, partial_composition.as_deref(), "partial", &cleaned,
+                    ).await;
                     if let Some(window) = app_partial.get_webview_window("main") {
                         let _ = window.emit("streaming-partial-transcript", &cleaned);
                     }
@@ -639,7 +661,7 @@ pub async fn start_streaming_transcription(
                         
                         // Execute command actions
                         for action in &processed.actions {
-                            if let Err(e) = execute_streaming_command_action(action, &app_clone).await {
+                            if let Err(e) = execute_streaming_command_action(action, &app_clone, composition_owner.as_deref()).await {
                                 eprintln!("[Voice Commands] Failed to execute action: {}", e);
                             }
                         }
@@ -658,12 +680,12 @@ pub async fn start_streaming_transcription(
                         };
                         
                         if !text_to_insert.is_empty() {
-                            let _ = insert_transcript_text(&text_to_insert, &insertion_mode, &app_clone).await;
+                            let _ = insert_transcript_text(&text_to_insert, &insertion_mode, &app_clone, composition_owner.as_deref()).await;
                         }
                     } else {
                         // No voice commands - insert directly with space
                         let transcript_with_space = format!("{} ", corrected_transcript);
-                        let _ = insert_transcript_text(&transcript_with_space, &insertion_mode, &app_clone).await;
+                        let _ = insert_transcript_text(&transcript_with_space, &insertion_mode, &app_clone, composition_owner.as_deref()).await;
                     }
                     
                     // Emit event to frontend for status update
@@ -673,6 +695,9 @@ pub async fn start_streaming_transcription(
                 }
                 
                 // Clean up session when done
+                let _ = services::text_insertion::composition_update(
+                    &app_clone, composition_owner.as_deref(), "end", "",
+                ).await;
                 let mut sessions = sessions_clone.lock().await;
                 sessions.remove(&session_id_clone);
             });
@@ -709,6 +734,7 @@ pub async fn start_streaming_transcription(
             
             // Spawn task to forward partial transcripts to overlay
             let app_partial = app.clone();
+            let partial_composition = composition_owner.clone();
             tokio::spawn(async move {
                 let noise_re = regex::Regex::new(r"\[.*?\]|\(.*?\)").unwrap();
                 let space_re = regex::Regex::new(r"\s+").unwrap();
@@ -716,6 +742,9 @@ pub async fn start_streaming_transcription(
                     let cleaned = noise_re.replace_all(&partial_text, " ");
                     let cleaned = space_re.replace_all(&cleaned, " ").trim().to_string();
                     
+                    let _ = services::text_insertion::composition_update(
+                        &app_partial, partial_composition.as_deref(), "partial", &cleaned,
+                    ).await;
                     if let Some(window) = app_partial.get_webview_window("main") {
                         let _ = window.emit("streaming-partial-transcript", &cleaned);
                     }
@@ -784,13 +813,21 @@ pub async fn start_streaming_transcription(
                         if let Some(window) = app_clone.get_webview_window("main") {
                             let _ = window.emit("gemini-dictation-warning", message);
                         }
+                        let _ = services::text_insertion::composition_update(
+                            &app_clone, composition_owner.as_deref(), "clear", "",
+                        ).await;
                         continue;
                     };
                     if providers::gemini_live::trace_enabled() {
                         eprintln!("[Gemini Live delta] received_chars={} new_chars={} smart={}",
                             received_chars, transcript.chars().count(), smart);
                     }
-                    if transcript.is_empty() { continue; }
+                    if transcript.is_empty() {
+                        let _ = services::text_insertion::composition_update(
+                            &app_clone, composition_owner.as_deref(), "clear", "",
+                        ).await;
+                        continue;
+                    }
                     
                     // Apply word correction if custom words are configured
                     let corrected_transcript = if let Ok(settings) = crate::commands::settings::get_settings(app_clone.clone()).await {
@@ -818,7 +855,7 @@ pub async fn start_streaming_transcription(
                         
                         // Execute command actions
                         for action in &processed.actions {
-                            if let Err(e) = execute_streaming_command_action(action, &app_clone).await {
+                            if let Err(e) = execute_streaming_command_action(action, &app_clone, composition_owner.as_deref()).await {
                                 eprintln!("[Voice Commands] Failed to execute action: {}", e);
                             }
                         }
@@ -837,12 +874,12 @@ pub async fn start_streaming_transcription(
                         };
                         
                         if !text_to_insert.is_empty() {
-                            let _ = insert_transcript_text(&text_to_insert, &insertion_mode, &app_clone).await;
+                            let _ = insert_transcript_text(&text_to_insert, &insertion_mode, &app_clone, composition_owner.as_deref()).await;
                         }
                     } else {
                         // No voice commands - insert directly with space
                         let transcript_with_space = format!("{} ", corrected_transcript);
-                        let _ = insert_transcript_text(&transcript_with_space, &insertion_mode, &app_clone).await;
+                        let _ = insert_transcript_text(&transcript_with_space, &insertion_mode, &app_clone, composition_owner.as_deref()).await;
                     }
                     
                     // Emit event to frontend for status update
@@ -852,6 +889,9 @@ pub async fn start_streaming_transcription(
                 }
                 
                 // Clean up session when done
+                let _ = services::text_insertion::composition_update(
+                    &app_clone, composition_owner.as_deref(), "end", "",
+                ).await;
                 let mut sessions = sessions_clone.lock().await;
                 sessions.remove(&session_id_clone);
             });
@@ -906,14 +946,8 @@ pub async fn stop_streaming_transcription(
 }
 
 // Helper function to insert transcript text
-async fn insert_transcript_text(text: &str, insertion_mode: &str, app_handle: &AppHandle) -> Result<(), String> {
-    if insertion_mode == "typing" {
-        services::direct_typing::inject_text_native(text, app_handle)
-            .map_err(|e| e.to_string())
-    } else {
-        services::clipboard_paste::insert_text_via_clipboard(text, app_handle)
-            .map_err(|e| e.to_string())
-    }
+async fn insert_transcript_text(text: &str, insertion_mode: &str, app_handle: &AppHandle, owner: Option<&str>) -> Result<(), String> {
+    services::text_insertion::insert(app_handle, text, insertion_mode, owner).await
 }
 
 // Helper function to normalize Whisper-based transcript (matches Electron app behavior)
@@ -943,7 +977,10 @@ fn apply_word_correction_sync(text: &str, custom_words: &[String], threshold: f6
 }
 
 /// Execute a voice command action (for streaming)
-async fn execute_streaming_command_action(action: &CommandAction, app: &AppHandle) -> Result<(), String> {
+async fn execute_streaming_command_action(action: &CommandAction, app: &AppHandle, owner: Option<&str>) -> Result<(), String> {
+    if !matches!(action, CommandAction::InsertText(_)) {
+        services::text_insertion::composition_update(app, owner, "clear", "").await?;
+    }
     match action {
         CommandAction::KeyPress(key) => {
             services::direct_typing::send_key_native(key, app)
@@ -996,6 +1033,7 @@ async fn flush_voxtral_text(
     insertion_mode: &str,
     app: &AppHandle,
     voice_commands: &Option<VoiceCommands>,
+    owner: Option<&str>,
 ) -> bool {
     // Apply formatting
     let formatted = if smart_format {
@@ -1015,7 +1053,7 @@ async fn flush_voxtral_text(
         
         // Execute command actions
         for action in &processed.actions {
-            if let Err(e) = execute_streaming_command_action(action, app).await {
+            if let Err(e) = execute_streaming_command_action(action, app, owner).await {
                 eprintln!("[Voice Commands] Failed to execute action: {}", e);
             }
         }
@@ -1035,7 +1073,7 @@ async fn flush_voxtral_text(
             } else {
                 text_to_insert
             };
-            let _ = insert_transcript_text(&final_text, insertion_mode, app).await;
+            let _ = insert_transcript_text(&final_text, insertion_mode, app, owner).await;
         }
     } else {
         // No voice commands - insert directly
@@ -1044,7 +1082,7 @@ async fn flush_voxtral_text(
         } else {
             corrected.clone()
         };
-        let _ = insert_transcript_text(&final_text, insertion_mode, app).await;
+        let _ = insert_transcript_text(&final_text, insertion_mode, app, owner).await;
     }
     
     // Emit event to frontend

@@ -5,8 +5,9 @@
  */
 
 export class RecordingSession {
-    constructor(provider, audioCaptureManager, visualizer) {
+    constructor(provider, audioCaptureManager, visualizer, compositionOwner = null) {
         this.provider = provider;
+        this.compositionOwner = compositionOwner;
         this.audioCaptureManager = audioCaptureManager;
         this.visualizer = visualizer;
         this.isActive = false;

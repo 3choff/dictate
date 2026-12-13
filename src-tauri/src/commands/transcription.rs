@@ -17,6 +17,7 @@ pub async fn transcribe_audio_segment(
     voice_commands_enabled: Option<bool>,
     smart_transcription: Option<bool>,
 ) -> Result<String, String> {
+    let composition_owner = services::text_insertion::composition_owner(&app, &insertion_mode).await?;
     // Validate inputs
     if audio_data.is_empty() {
         return Err("No audio data provided".to_string());
@@ -109,7 +110,7 @@ pub async fn transcribe_audio_segment(
         
         // Execute command actions first
         for action in &processed.actions {
-            if let Err(e) = execute_command_action(action, &app).await {
+            if let Err(e) = execute_command_action(action, &app, composition_owner.as_deref()).await {
                 eprintln!("[Voice Commands] Failed to execute action: {}", e);
             }
         }
@@ -128,32 +129,14 @@ pub async fn transcribe_audio_segment(
         };
         
         if !text_to_insert.is_empty() {
-            match insertion_mode.as_str() {
-                "typing" => {
-                    services::direct_typing::inject_text_native(&text_to_insert, &app)
-                        .map_err(|e| format!("Failed to insert text: {}", e))?;
-                }
-                "clipboard" | _ => {
-                    services::clipboard_paste::insert_text_via_clipboard(&text_to_insert, &app)
-                        .map_err(|e| format!("Failed to insert text: {}", e))?;
-                }
-            }
+            services::text_insertion::insert(&app, &text_to_insert, &insertion_mode, composition_owner.as_deref()).await?;
         }
     } else {
         // No voice commands - insert text directly
         if !formatted.is_empty() {
             // Append trailing space as expected for dictation
             let text_to_insert = format!("{} ", formatted);
-            match insertion_mode.as_str() {
-                "typing" => {
-                    services::direct_typing::inject_text_native(&text_to_insert, &app)
-                        .map_err(|e| format!("Failed to insert text: {}", e))?;
-                }
-                "clipboard" | _ => {
-                    services::clipboard_paste::insert_text_via_clipboard(&text_to_insert, &app)
-                        .map_err(|e| format!("Failed to insert text: {}", e))?;
-                }
-            }
+            services::text_insertion::insert(&app, &text_to_insert, &insertion_mode, composition_owner.as_deref()).await?;
         }
     }
     
@@ -190,7 +173,10 @@ fn normalize_whisper_transcript(text: &str) -> String {
 }
 
 /// Execute a voice command action
-async fn execute_command_action(action: &CommandAction, app: &AppHandle) -> Result<(), String> {
+async fn execute_command_action(action: &CommandAction, app: &AppHandle, owner: Option<&str>) -> Result<(), String> {
+    if !matches!(action, CommandAction::InsertText(_)) {
+        services::text_insertion::composition_update(app, owner, "clear", "").await?;
+    }
     match action {
         CommandAction::KeyPress(key) => {
             services::direct_typing::send_key_native(key, app)

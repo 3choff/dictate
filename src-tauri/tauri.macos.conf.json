@@ -1,11 +1,21 @@
 {
   "bundle": {
     "active": true,
-    "targets": ["app", "dmg"],
-    "icon": ["icons/icon.png"],
+    "targets": [
+      "app",
+      "dmg"
+    ],
+    "icon": [
+      "icons/icon.png"
+    ],
     "macOS": {
       "minimumSystemVersion": "11.0",
       "entitlements": "Entitlements.plist"
-    }
+    },
+    "resources": [
+      "assets/audio/*",
+      "resources/models/*",
+      "target/input-method/Dictate Input.app/**/*"
+    ]
   }
 }
