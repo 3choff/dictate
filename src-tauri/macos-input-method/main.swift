@@ -4,6 +4,8 @@ import Darwin
 
 private let implicitRange = NSRange(location: NSNotFound, length: 0)
 private weak var activeController: DictateInputController?
+// The recording belongs to Dictate, while IMK controllers belong to text clients.
+private var recordingSession: String?
 
 @objc(DictateInputController)
 final class DictateInputController: IMKInputController {
@@ -15,7 +17,10 @@ final class DictateInputController: IMKInputController {
 
     override func activateServer(_ sender: Any!) {
         super.activateServer(sender)
+        if activeController !== self { clearTracking() }
         activeController = self
+        liveSession = recordingSession
+        previewsEnabled = true
         destinationPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
     }
 
@@ -83,37 +88,39 @@ final class DictateInputController: IMKInputController {
     }
 
     func receive(_ request: [String: Any]) -> [String: Any] {
+        let operation = request["operation"] as? String ?? ""
         guard activeController === self,
             destinationPID == NSWorkspace.shared.frontmostApplication?.processIdentifier,
             let target = client() else {
-            return ["error": "Select Dictate Live in the input menu for the text field you want to dictate into."]
+            return deferUpdate(request)
         }
-        let operation = request["operation"] as? String ?? ""
         if operation == "begin" {
             restoreSelection()
             previewsEnabled = true
             liveSession = UUID().uuidString
+            recordingSession = liveSession
             return ["session": liveSession!]
+        }
+        if let token = recordingSession, token == request["session"] as? String,
+            liveSession != token {
+            clearTracking()
+            liveSession = token
+            previewsEnabled = true
         }
         guard let session = liveSession, session == request["session"] as? String else {
             return ["error": "The text input session changed. Start dictation again in the destination field."]
         }
         if operation == "partial" && !previewsEnabled { return ["ok": true] }
-        guard let replacement = replacementRange() else {
-            if operation == "partial" { return ["ok": true] }
-            let marked = target.markedRange()
-            let selected = target.selectedRange()
-            let diagnostic = "expected=\(markedStart ?? -1)/\(provisionalText?.utf16.count ?? 0) marked=\(marked) selected=\(selected)"
+        let replacement: NSRange
+        if let tracked = replacementRange() {
+            replacement = tracked
+        } else {
+            // The user moved the caret, changed fields, or edited the preview.
+            // Forget the old span and continue at the current native selection.
+            // Never reuse a replacement range from the previous destination.
             clearTracking()
-            if operation == "end" {
-                liveSession = nil
-                return ["ok": true]
-            }
-            // Never replay an uncertain final or execute an editing command
-            // against an unverified selection. Continue with finals only.
-            previewsEnabled = false
-            return ["warning": "The editor lost the preview. This update was skipped. Dictation continues with final text only.",
-                    "diagnostic": diagnostic]
+            previewsEnabled = true
+            replacement = implicitRange
         }
         switch operation {
         case "partial":
@@ -146,11 +153,24 @@ final class DictateInputController: IMKInputController {
         case "end":
             restoreSelection()
             liveSession = nil
+            recordingSession = nil
         default:
             return ["error": "Unknown composition operation."]
         }
         return ["ok": true]
     }
+}
+
+// A click on app chrome or an input-source transition is not a recording error.
+// Keep the recording token so the next compatible IMK client can adopt it.
+private func deferUpdate(_ request: [String: Any]) -> [String: Any] {
+    let operation = request["operation"] as? String ?? ""
+    guard operation != "begin", let token = recordingSession,
+        token == request["session"] as? String else {
+        return ["error": "Select Dictate Live in the input menu for the text field you want to dictate into."]
+    }
+    if operation == "end" { recordingSession = nil }
+    return ["ok": true, "deferred": true]
 }
 
 private func reply(to data: Data) -> Data {
@@ -159,7 +179,7 @@ private func reply(to data: Data) -> Data {
         let deadline = request["deadline"] as? Double,
         Date().timeIntervalSince1970 * 1000 < deadline {
         response = activeController?.receive(request)
-            ?? ["error": "Enable and select Dictate Live in macOS Input Sources before starting live composition."]
+            ?? deferUpdate(request)
     } else {
         response = ["error": "The composition request expired or was invalid."]
     }

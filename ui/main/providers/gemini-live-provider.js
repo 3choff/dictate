@@ -1,5 +1,5 @@
 /**
- * Gemini 3.5 Transcribe Live Provider
+ * Gemini streaming transcription provider
  * Streaming transcription using Gemini's Bidirectional Live WebSocket API
  */
 
@@ -9,6 +9,7 @@ export class GeminiLiveProvider extends BaseProvider {
     constructor(config) {
         super(config);
         this.audioHelpers = config.audioHelpers;
+        this.providerName = config.providerName || 'gemini-live';
         this.smartTranscription = config.smartTranscription !== undefined ? config.smartTranscription : true;
     }
 
@@ -17,18 +18,19 @@ export class GeminiLiveProvider extends BaseProvider {
     }
 
     getName() {
-        return 'gemini-live';
+        return this.providerName;
     }
 
     async start(audioCaptureManager, visualizer) {
         this.isActive = true;
+        this.stopping = false;
 
         // Determine language (use 'multilingual' for multi)
         let streamLanguage = (this.language === 'multilingual' || !this.language) ? 'multilingual' : this.language;
         
         // Start backend streaming session with PCM16 encoding
         this.sessionId = await this.invoke('start_streaming_transcription', {
-            provider: 'gemini-live',
+            provider: this.getName(),
             apiKey: this.apiKey,
             language: streamLanguage,
             smartFormat: this.smartFormat,
@@ -40,7 +42,7 @@ export class GeminiLiveProvider extends BaseProvider {
         
         // Start audio capture with PCM16 callback
         const audioContext = await audioCaptureManager.start(async (audioData, sampleRate) => {
-            if (!this.sessionId) return;
+            if (!this.sessionId || this.stopping) return;
             
             const mono = audioData; // Already mono from worklet
             
@@ -65,6 +67,7 @@ export class GeminiLiveProvider extends BaseProvider {
     }
 
     async stop() {
+        this.stopping = true;
         // Close backend streaming session
         if (this.sessionId) {
             try {

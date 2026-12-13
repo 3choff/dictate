@@ -30,6 +30,7 @@ export class TranscriptionSection {
             { value: 'cartesia', label: 'Cartesia Ink Whisper (Real-time)' },
             { value: 'voxtral', label: 'Mistral Voxtral (Real-time)' },
             { value: 'gemini-live', label: 'Gemini 3.5 Transcribe Live' },
+            { value: 'gemini-transcribe-live-1', label: 'Gemini Transcribe Live 1' },
             { value: 'groq', label: 'Groq Whisper' },
             { value: 'sambanova', label: 'SambaNova Whisper' },
             { value: 'fireworks', label: 'Fireworks Whisper' },
@@ -166,7 +167,8 @@ export class TranscriptionSection {
         const keyMap = {
             'voxtral': 'mistral',
             'gemini-transcribe': 'gemini',
-            'gemini-live': 'gemini'
+            'gemini-live': 'gemini',
+            'gemini-transcribe-live-1': 'gemini'
         };
         const mappedProvider = keyMap[provider] || provider;
 

@@ -73,6 +73,13 @@ pub struct GeminiFinal {
     pub command_candidate: Option<String>,
 }
 
+// One queue preserves the server's order through native composition updates.
+pub enum GeminiUpdate {
+    Interim(String),
+    Final(GeminiFinal),
+    Unfinalized(String),
+}
+
 fn starts_utterance(data: &[u8]) -> bool {
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(data) else { return false; };
     value.pointer("/voiceActivity/voiceActivityType").and_then(|value| value.as_str()) == Some("ACTIVITY_START")
@@ -87,6 +94,12 @@ fn remember_command(candidate: &mut Option<String>, text: &str, commands: &crate
         // A longer non-command sentence supersedes an earlier partial match.
         *candidate = None;
     }
+}
+
+fn finished_turn(data: &[u8]) -> bool {
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(data) else { return false; };
+    value.pointer("/serverContent/turnComplete").and_then(|value| value.as_bool()) == Some(true)
+        || value.pointer("/serverContent/generationComplete").and_then(|value| value.as_bool()) == Some(true)
 }
 
 fn completed_without_text(data: &[u8]) -> bool {
@@ -109,7 +122,9 @@ fn parse_gemini_live_message(data: &[u8]) -> Option<GeminiLiveEvent> {
         if let Some(input_transcription) = server_content.get("inputTranscription") {
             if let Some(final_text) = input_transcription.get("text").and_then(|t| t.as_str()) {
                 let trimmed = final_text.trim();
-                return Some(GeminiLiveEvent::Final(trimmed.to_string()));
+                if !trimmed.is_empty() {
+                    return Some(GeminiLiveEvent::Final(trimmed.to_string()));
+                }
             }
         }
         
@@ -155,12 +170,12 @@ fn parse_gemini_live_message(data: &[u8]) -> Option<GeminiLiveEvent> {
 /// Connects to Gemini BidiGenerateContent WebSocket and returns channels for audio and transcription
 pub async fn start_streaming(
     api_key: String,
+    model: &'static str,
     language: Option<String>,
     smart_transcription: Option<bool>,
 ) -> Result<(
     tokio::sync::mpsc::Sender<Vec<u8>>,
-    tokio::sync::mpsc::Receiver<GeminiFinal>,
-    tokio::sync::mpsc::Receiver<String>,
+    tokio::sync::mpsc::Receiver<GeminiUpdate>,
 ), Box<dyn std::error::Error + Send + Sync>> {
     
     // WebSocket endpoint for BidiGenerateContent
@@ -180,13 +195,13 @@ pub async fn start_streaming(
     };
 
     if trace_enabled() {
-        eprintln!("[Gemini Live trace] setup mode={} endpointing=server insertion=append", mode);
+        eprintln!("[Gemini Live trace] setup model={} mode={} endpointing=server insertion=append", model, mode);
     }
 
     // Send initial setup message to initialize the session
     let setup_msg = serde_json::json!({
         "setup": {
-            "model": "models/gemini-3.5-transcribe-live",
+            "model": format!("models/{}", model),
             "generationConfig": {
                 "responseModalities": ["TEXT"]
             },
@@ -201,14 +216,24 @@ pub async fn start_streaming(
     
     // Create channels for communication
     let (audio_tx, mut audio_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(100);
-    let (transcript_tx, transcript_rx) = tokio::sync::mpsc::channel::<GeminiFinal>(100);
-    let (partial_tx, partial_rx) = tokio::sync::mpsc::channel::<String>(100);
+    let (transcript_tx, transcript_rx) = tokio::sync::mpsc::channel::<GeminiUpdate>(100);
     
+    let stopping = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sender_stopping = stopping.clone();
+    let (read_done_tx, read_done_rx) = tokio::sync::oneshot::channel::<()>();
+
     // Spawn task to send audio chunks to Gemini Live
     tokio::spawn(async move {
         while let Some(audio_data) = audio_rx.recv().await {
             if audio_data.is_empty() {
-                tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
+                sender_stopping.store(true, std::sync::atomic::Ordering::SeqCst);
+                if trace_enabled() { eprintln!("[Gemini Live stop] requesting final transcript"); }
+                let end = serde_json::json!({"realtimeInput": {"audioStreamEnd": true}});
+                let _ = write.send(Message::Text(end.to_string())).await;
+                // Keep reading until the final turn completes, not a fixed delay.
+                if tokio::time::timeout(std::time::Duration::from_secs(8), read_done_rx).await.is_err() {
+                    eprintln!("[Gemini Live stop] timed out waiting for final transcript");
+                }
                 let _ = write.send(Message::Close(None)).await;
                 break;
             }
@@ -235,7 +260,7 @@ pub async fn start_streaming(
     
     // Spawn task to receive real-time transcripts from Gemini Live
     let transcript_tx_clone = transcript_tx.clone();
-    let partial_tx_clone = partial_tx.clone();
+
     
     tokio::spawn(async move {
         let mut trace = GeminiTrace::default();
@@ -244,15 +269,20 @@ pub async fn start_streaming(
         let commands = crate::voice_commands::VoiceCommands::new_with_language(language.as_deref().unwrap_or("en"));
         let mut command_candidate = None;
         while let Some(msg) = read.next().await {
+            let turn_finished = match &msg {
+                Ok(Message::Text(text)) => finished_turn(text.as_bytes()),
+                Ok(Message::Binary(data)) => finished_turn(data),
+                _ => false,
+            };
             match msg {
                 Ok(Message::Binary(bin)) => {
                     trace.observe(&bin);
                     if starts_utterance(&bin) {
-                        if command_candidate.is_some() {
-                            let _ = transcript_tx_clone.send(GeminiFinal {
+                        if smart_transcription.unwrap_or(true) && command_candidate.is_some() {
+                            let _ = transcript_tx_clone.send(GeminiUpdate::Final(GeminiFinal {
                                 text: last_final.clone(), last_interim: last_interim.take(),
                                 command_candidate: command_candidate.take(),
-                            }).await;
+                            })).await;
                         }
                         last_interim = None;
                     }
@@ -261,36 +291,36 @@ pub async fn start_streaming(
                             GeminiLiveEvent::Interim(interim_text) => {
                                 remember_command(&mut command_candidate, &interim_text, &commands);
                                 last_interim = Some(interim_text.clone());
-                                let _ = partial_tx_clone.send(interim_text).await;
+                                let _ = transcript_tx_clone.send(GeminiUpdate::Interim(interim_text)).await;
                             }
                             GeminiLiveEvent::Final(final_text) => {
                                 last_final = final_text.clone();
-                                let _ = transcript_tx_clone.send(GeminiFinal {
+                                let _ = transcript_tx_clone.send(GeminiUpdate::Final(GeminiFinal {
                                     text: final_text, last_interim: last_interim.take(),
                                     command_candidate: command_candidate.take(),
-                                }).await;
+                                })).await;
                             }
                         }
                     }
-                    if completed_without_text(&bin) && (last_interim.is_some() || command_candidate.is_some()) {
+                    if completed_without_text(&bin) && smart_transcription.unwrap_or(true) && command_candidate.is_some() {
                         // SMART may consume an editing command and omit its
                         // empty final text. Keep the previous snapshot so the
                         // consumer can run the pending local command once.
                         if trace_enabled() { eprintln!("[Gemini Live trace] command-only completion"); }
-                        let _ = transcript_tx_clone.send(GeminiFinal {
+                        let _ = transcript_tx_clone.send(GeminiUpdate::Final(GeminiFinal {
                             text: last_final.clone(), last_interim: last_interim.take(),
                             command_candidate: command_candidate.take(),
-                        }).await;
+                        })).await;
                     }
                 }
                 Ok(Message::Text(text)) => {
                     trace.observe(text.as_bytes());
                     if starts_utterance(text.as_bytes()) {
-                        if command_candidate.is_some() {
-                            let _ = transcript_tx_clone.send(GeminiFinal {
+                        if smart_transcription.unwrap_or(true) && command_candidate.is_some() {
+                            let _ = transcript_tx_clone.send(GeminiUpdate::Final(GeminiFinal {
                                 text: last_final.clone(), last_interim: last_interim.take(),
                                 command_candidate: command_candidate.take(),
-                            }).await;
+                            })).await;
                         }
                         last_interim = None;
                     }
@@ -299,23 +329,23 @@ pub async fn start_streaming(
                             GeminiLiveEvent::Interim(interim_text) => {
                                 remember_command(&mut command_candidate, &interim_text, &commands);
                                 last_interim = Some(interim_text.clone());
-                                let _ = partial_tx_clone.send(interim_text).await;
+                                let _ = transcript_tx_clone.send(GeminiUpdate::Interim(interim_text)).await;
                             }
                             GeminiLiveEvent::Final(final_text) => {
                                 last_final = final_text.clone();
-                                let _ = transcript_tx_clone.send(GeminiFinal {
+                                let _ = transcript_tx_clone.send(GeminiUpdate::Final(GeminiFinal {
                                     text: final_text, last_interim: last_interim.take(),
                                     command_candidate: command_candidate.take(),
-                                }).await;
+                                })).await;
                             }
                         }
                     }
-                    if completed_without_text(text.as_bytes()) && (last_interim.is_some() || command_candidate.is_some()) {
+                    if completed_without_text(text.as_bytes()) && smart_transcription.unwrap_or(true) && command_candidate.is_some() {
                         if trace_enabled() { eprintln!("[Gemini Live trace] command-only completion"); }
-                        let _ = transcript_tx_clone.send(GeminiFinal {
+                        let _ = transcript_tx_clone.send(GeminiUpdate::Final(GeminiFinal {
                             text: last_final.clone(), last_interim: last_interim.take(),
                             command_candidate: command_candidate.take(),
-                        }).await;
+                        })).await;
                     }
                 }
                 Ok(Message::Close(_)) => {
@@ -327,8 +357,16 @@ pub async fn start_streaming(
                 }
                 _ => {}
             }
+            if stopping.load(std::sync::atomic::Ordering::SeqCst) && turn_finished {
+                break;
+            }
         }
+        // An interrupted stream must not silently discard the visible preview.
+        if let Some(text) = last_interim.filter(|text| !text.trim().is_empty()) {
+            let _ = transcript_tx_clone.send(GeminiUpdate::Unfinalized(text)).await;
+        }
+        let _ = read_done_tx.send(());
     });
     
-    Ok((audio_tx, transcript_rx, partial_rx))
+    Ok((audio_tx, transcript_rx))
 }

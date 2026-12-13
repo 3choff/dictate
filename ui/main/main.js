@@ -600,6 +600,7 @@ async function performRewrite() {
             'fireworks': FIREWORKS_API_KEY,
             'gemini-flash': GEMINI_API_KEY,
             'gemini-flash-lite': GEMINI_API_KEY,
+            'gemini-hydrogen': GEMINI_API_KEY,
             'mistral': MISTRAL_API_KEY,
             'inception': INCEPTION_API_KEY,
             'inception-mercury-3': INCEPTION_API_KEY
@@ -744,6 +745,7 @@ async function startRecording() {
             'gemini': GEMINI_API_KEY,
             'gemini-transcribe': GEMINI_API_KEY,
             'gemini-live': GEMINI_API_KEY,
+            'gemini-transcribe-live-1': GEMINI_API_KEY,
             'mistral': MISTRAL_API_KEY,
             'sambanova': SAMBANOVA_API_KEY,
             'fireworks': FIREWORKS_API_KEY,
@@ -814,7 +816,7 @@ async function startRecording() {
         status.textContent = i18n.t('main.recording');
         
         // Open transcript overlay for streaming providers with partial support
-        if ((API_SERVICE === 'elevenlabs' || API_SERVICE === 'deepgram' || API_SERVICE === 'cartesia' || API_SERVICE === 'gemini-live') && SHOW_TRANSCRIPT_OVERLAY) {
+        if ((API_SERVICE === 'elevenlabs' || API_SERVICE === 'deepgram' || API_SERVICE === 'cartesia' || API_SERVICE === 'gemini-live' || API_SERVICE === 'gemini-transcribe-live-1') && SHOW_TRANSCRIPT_OVERLAY) {
             needsOverlayReposition = true;
             lastOverlayReposition = 0;
             ++overlayPositionRevision;
@@ -851,7 +853,8 @@ function getProviderDisplayName(provider) {
         'voxtral': 'Voxtral',
         'crisperwhisper': 'CrisperWhisper 2.0',
         'gemini-transcribe': 'Gemini 3.5 Transcribe',
-        'gemini-live': 'Gemini 3.5 Transcribe Live'
+        'gemini-live': 'Gemini 3.5 Transcribe Live',
+        'gemini-transcribe-live-1': 'Gemini Transcribe Live 1'
     };
     return names[provider] || provider;
 }

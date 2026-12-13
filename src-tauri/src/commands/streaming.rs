@@ -14,12 +14,14 @@ type StreamingSessions = Arc<Mutex<HashMap<String, AudioSender>>>;
 // Store streaming sessions in app state
 pub struct StreamingState {
     pub sessions: StreamingSessions,
+    pub completions: Mutex<HashMap<String, tokio::sync::oneshot::Receiver<()>>>,
 }
 
 impl Default for StreamingState {
     fn default() -> Self {
         Self {
             sessions: Arc::new(Mutex::new(HashMap::new())),
+            completions: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -704,7 +706,7 @@ pub async fn start_streaming_transcription(
             
             Ok(session_id)
         }
-        "gemini-live" => {
+        "gemini-live" | "gemini-transcribe-live-1" => {
             // Start Gemini Live streaming
             let voice_lang = if language == "multilingual" || language == "multi" || language.is_empty() {
                 "en".to_string()
@@ -718,8 +720,9 @@ pub async fn start_streaming_transcription(
                 Some(language)
             };
             
-            let (audio_tx, mut transcript_rx, mut partial_rx) = providers::gemini_live::start_streaming(
+            let (audio_tx, mut transcript_rx) = providers::gemini_live::start_streaming(
                 api_key,
+                if provider == "gemini-transcribe-live-1" { "gemini-transcribe-live-1" } else { "gemini-3.5-transcribe-live" },
                 gemini_language,
                 smart_transcription,
             )
@@ -732,25 +735,9 @@ pub async fn start_streaming_transcription(
                 sessions.insert(session_id.clone(), audio_tx);
             }
             
-            // Spawn task to forward partial transcripts to overlay
-            let app_partial = app.clone();
-            let partial_composition = composition_owner.clone();
-            tokio::spawn(async move {
-                let noise_re = regex::Regex::new(r"\[.*?\]|\(.*?\)").unwrap();
-                let space_re = regex::Regex::new(r"\s+").unwrap();
-                while let Some(partial_text) = partial_rx.recv().await {
-                    let cleaned = noise_re.replace_all(&partial_text, " ");
-                    let cleaned = space_re.replace_all(&cleaned, " ").trim().to_string();
-                    
-                    let _ = services::text_insertion::composition_update(
-                        &app_partial, partial_composition.as_deref(), "partial", &cleaned,
-                    ).await;
-                    if let Some(window) = app_partial.get_webview_window("main") {
-                        let _ = window.emit("streaming-partial-transcript", &cleaned);
-                    }
-                }
-            });
-            
+            let (completed_tx, completed_rx) = tokio::sync::oneshot::channel();
+            state.completions.lock().await.insert(session_id.clone(), completed_rx);
+
             // Spawn task to handle incoming transcripts
             let app_clone = app.clone();
             let session_id_clone = session_id.clone();
@@ -762,7 +749,43 @@ pub async fn start_streaming_transcription(
                 let smart = smart_transcription.unwrap_or(true);
                 let mut previous_snapshot = String::new();
                 let mut resync_after_command = false;
-                while let Some(result) = transcript_rx.recv().await {
+                let noise_re = regex::Regex::new(r"\[.*?\]|\(.*?\)").unwrap();
+                let space_re = regex::Regex::new(r"\s+").unwrap();
+                // Await each preview/final in server order. Separate consumers
+                // can replay a stale marked preview after its final was inserted.
+                while let Some(update) = transcript_rx.recv().await {
+                    let result = match update {
+                        providers::gemini_live::GeminiUpdate::Interim(text) => {
+                            let cleaned = noise_re.replace_all(&text, " ");
+                            let cleaned = space_re.replace_all(&cleaned, " ").trim().to_string();
+                            let _ = services::text_insertion::composition_update(
+                                &app_clone, composition_owner.as_deref(), "partial", &cleaned,
+                            ).await;
+                            if let Some(window) = app_clone.get_webview_window("main") {
+                                let _ = window.emit("streaming-partial-transcript", &cleaned);
+                            }
+                            continue;
+                        }
+                        providers::gemini_live::GeminiUpdate::Unfinalized(text) => {
+                            let cleaned = noise_re.replace_all(&text, " ");
+                            let cleaned = space_re.replace_all(&cleaned, " ").trim().to_string();
+                            // Preserve the last hypothesis as plain text. Never
+                            // run voice commands on an unfinalized hypothesis.
+                            if !cleaned.is_empty() {
+                                let text = format!("{} ", cleaned);
+                                if let Err(error) = insert_transcript_text(&text, &insertion_mode, &app_clone, composition_owner.as_deref()).await {
+                                    eprintln!("[Gemini Live stop] preview preservation failed: {}", error);
+                                }
+                            }
+                            let message = "Gemini ended without a final result. The last available preview was kept and may need correction.";
+                            eprintln!("[Gemini Live stop] {}", message);
+                            if let Some(window) = app_clone.get_webview_window("main") {
+                                let _ = window.emit("gemini-dictation-warning", message);
+                            }
+                            continue;
+                        }
+                        providers::gemini_live::GeminiUpdate::Final(result) => result,
+                    };
                     // Clear partial overlay when committed text arrives
                     if let Some(window) = app_clone.get_webview_window("main") {
                         let _ = window.emit("streaming-partial-clear", ());
@@ -894,6 +917,7 @@ pub async fn start_streaming_transcription(
                 ).await;
                 let mut sessions = sessions_clone.lock().await;
                 sessions.remove(&session_id_clone);
+                let _ = completed_tx.send(());
             });
             
             Ok(session_id)
@@ -933,15 +957,26 @@ pub async fn stop_streaming_transcription(
     session_id: String,
 ) -> Result<(), String> {
     let state = app.state::<StreamingState>();
-    let mut sessions = state.sessions.lock().await;
-    
-    if let Some(audio_tx) = sessions.remove(&session_id) {
-        // Send empty data to signal close
-        let _ = audio_tx.send(vec![]).await;
-        
+    let audio_tx = state.sessions.lock().await.remove(&session_id);
+    if let Some(audio_tx) = audio_tx {
+        // Release the map lock before waiting for the final insertion task.
+        audio_tx.send(vec![]).await.map_err(|error| error.to_string())?;
+        let completed = state.completions.lock().await.remove(&session_id);
+        if let Some(completed) = completed {
+            tokio::time::timeout(std::time::Duration::from_secs(15), completed).await
+                .map_err(|_| "Timed out waiting for the final transcript to be inserted".to_string())?
+                .map_err(|_| "The final transcription task ended unexpectedly".to_string())?;
+        }
         Ok(())
     } else {
-        Err(format!("Session not found: {}", session_id))
+        // The server may have finished before the stop request.
+        let completed = state.completions.lock().await.remove(&session_id);
+        if let Some(completed) = completed {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(15), completed).await;
+            Ok(())
+        } else {
+            Err(format!("Session not found: {}", session_id))
+        }
     }
 }
 

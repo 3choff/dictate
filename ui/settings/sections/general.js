@@ -210,7 +210,7 @@ export class GeneralSection {
     updateSmartTranscriptionVisibility(provider) {
         const smartGroup = document.getElementById('smart-transcription-group');
         if (smartGroup) {
-            smartGroup.style.display = (provider === 'gemini-transcribe' || provider === 'gemini-live') ? 'flex' : 'none';
+            smartGroup.style.display = (provider === 'gemini-transcribe' || provider === 'gemini-live' || provider === 'gemini-transcribe-live-1') ? 'flex' : 'none';
         }
     }
     

@@ -91,6 +91,15 @@ pub async fn update(app: &AppHandle, owner: &str, operation: &str, text: &str) -
             return Err(error);
         }
     };
+    if response.get("deferred").and_then(Value::as_bool) == Some(true) {
+        // A focus transition is temporary. Retain the recording without showing
+        // an error or sending editing keys into a non-text destination.
+        session.last_partial.clear();
+        if operation == "end" { *active = None; }
+        return if operation == "clear" {
+            Err("No text field is focused; the voice action was skipped.".into())
+        } else { Ok(()) };
+    }
     if let Some(warning) = response.get("warning").and_then(Value::as_str) {
         use tauri::Emitter;
         let diagnostic = response["diagnostic"].as_str().unwrap_or_default();
@@ -100,6 +109,10 @@ pub async fn update(app: &AppHandle, owner: &str, operation: &str, text: &str) -
             let _ = window.emit("live-composition-warning", json!({ "owner": owner, "message": warning }));
         }
         return Err(warning.to_owned());
+    }
+    if operation != "partial" && crate::providers::gemini_live::trace_enabled() {
+        eprintln!("[Live composition] {} accepted preview_chars={} text_chars={}",
+            operation, session.last_partial.chars().count(), text.chars().count());
     }
     match operation {
         "partial" => session.last_partial = text.into(),

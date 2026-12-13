@@ -42,6 +42,9 @@ export function createProvider(serviceName, config) {
 
         case 'gemini-live':
             return new GeminiLiveProvider(config);
+
+        case 'gemini-transcribe-live-1':
+            return new GeminiLiveProvider({ ...config, providerName: 'gemini-transcribe-live-1' });
         
         case 'mistral':
             return new MistralProvider(config);
@@ -82,6 +85,7 @@ export function getAvailableProviders() {
         'gemini',
         'gemini-transcribe',
         'gemini-live',
+        'gemini-transcribe-live-1',
         'mistral',
         'sambanova',
         'fireworks',
@@ -99,5 +103,5 @@ export function getAvailableProviders() {
  * @returns {boolean}
  */
 export function isStreamingProvider(serviceName) {
-    return ['deepgram', 'cartesia', 'voxtral', 'elevenlabs', 'gemini-live'].includes(serviceName.toLowerCase());
+    return ['deepgram', 'cartesia', 'voxtral', 'elevenlabs', 'gemini-live', 'gemini-transcribe-live-1'].includes(serviceName.toLowerCase());
 }

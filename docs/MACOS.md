@@ -161,7 +161,11 @@ The input method is packaged only for macOS and built with the active Rust
 target's architecture using Apple's Swift compiler and InputMethodKit. Its
 control connection is a user-only Unix socket in the app's Application Support
 directory. Recording tokens bind each update to its original input session.
-Editing between utterances keeps the session open. Manual typing during a preview or switching the input client invalidates that session. A
+Editing and switching text fields keep the recording session open. The newly
+focused Dictate Live input client adopts the recording token. If the caret or
+field changes, the old preview range is discarded and subsequent text uses the
+current selection. Updates pause quietly while no compatible input client is
+focused. Speech finalized during that pause is not queued for later insertion. A
 temporary marked selection is restored before voice-command key actions.
 If the editor loses a preview and Dictate cannot verify its contents, Dictate
 skips that update, displays a warning, and continues with final text only for
@@ -171,3 +175,21 @@ Installing a newer component replaces only an existing component with Dictate
 Live's bundle identifier. Select another input source and then Dictate Live if
 macOS is still running the previous helper. macOS controls which input sources
 are permitted in secure/password fields.
+
+
+## Gemini streaming model comparison
+
+The transcription model dropdown offers both Gemini 3.5 Transcribe Live and
+Gemini Transcribe Live 1. Both use the saved Gemini API key, language selection,
+Smart transcription setting, and insertion mode. Choosing one does not replace
+the other. The existing selection remains unchanged until another model is selected.
+
+Gemini Transcribe Live 1 uses `gemini-transcribe-live-1` through the shared
+Live API streaming provider. Its selected model identifier appears in Gemini
+trace output when tracing is enabled.
+
+Gemini streaming stop sends `audioStreamEnd` and waits up to eight seconds for
+turn completion before closing the socket. The stop request waits for ordered
+transcript insertion and native composition cleanup. If the stream ends without
+a final for the last hypothesis, Dictate preserves that hypothesis as plain text
+and displays a warning. Unfinalized text never executes voice commands.

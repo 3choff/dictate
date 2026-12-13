@@ -15,6 +15,7 @@ export class RewriteSection {
             { value: 'sambanova', label: 'SambaNova Llama-3.3-70B' },
             { value: 'gemini-flash-lite', label: 'Gemini 3.5 Flash Lite' },
             { value: 'gemini-flash', label: 'Gemini 3.8 Flash' },
+            { value: 'gemini-hydrogen', label: 'Gemini 4 Hydrogen' },
             { value: 'mistral', label: 'Mistral Small' },
             { value: 'inception', label: 'Mercury 2' },
             { value: 'inception-mercury-3', label: 'Mercury 3' }
@@ -127,6 +128,7 @@ export class RewriteSection {
         const keyMap = {
             'gemini-flash': 'gemini',
             'gemini-flash-lite': 'gemini',
+            'gemini-hydrogen': 'gemini',
             'inception': 'inception',
             'inception-mercury-3': 'inception'
         };
