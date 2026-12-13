@@ -766,18 +766,31 @@ pub async fn start_streaming_transcription(
                             }
                             continue;
                         }
-                        providers::gemini_live::GeminiUpdate::Unfinalized(text) => {
+                        providers::gemini_live::GeminiUpdate::Error(message) => {
+                            if let Some(window) = app_clone.get_webview_window("main") {
+                                let _ = window.emit("gemini-dictation-warning", message);
+                            }
+                            continue;
+                        }
+                        providers::gemini_live::GeminiUpdate::Unfinalized(text, failure) => {
                             let cleaned = noise_re.replace_all(&text, " ");
                             let cleaned = space_re.replace_all(&cleaned, " ").trim().to_string();
                             // Preserve the last hypothesis as plain text. Never
                             // run voice commands on an unfinalized hypothesis.
+                            let mut preserved = false;
                             if !cleaned.is_empty() {
                                 let text = format!("{} ", cleaned);
-                                if let Err(error) = insert_transcript_text(&text, &insertion_mode, &app_clone, composition_owner.as_deref()).await {
-                                    eprintln!("[Gemini Live stop] preview preservation failed: {}", error);
+                                match insert_transcript_text(&text, &insertion_mode, &app_clone, composition_owner.as_deref()).await {
+                                    Ok(()) => preserved = true,
+                                    Err(error) => eprintln!("[Gemini Live stop] preview preservation failed: {}", error),
                                 }
                             }
-                            let message = "Gemini ended without a final result. The last available preview was kept and may need correction.";
+                            let detail = if preserved {
+                                "The last available preview was kept and may need correction."
+                            } else {
+                                "The last preview could not be inserted."
+                            };
+                            let message = format!("{} {}", failure.as_deref().unwrap_or("Gemini ended without a final result."), detail);
                             eprintln!("[Gemini Live stop] {}", message);
                             if let Some(window) = app_clone.get_webview_window("main") {
                                 let _ = window.emit("gemini-dictation-warning", message);

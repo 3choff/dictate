@@ -77,7 +77,8 @@ pub struct GeminiFinal {
 pub enum GeminiUpdate {
     Interim(String),
     Final(GeminiFinal),
-    Unfinalized(String),
+    Unfinalized(String, Option<String>),
+    Error(String),
 }
 
 fn starts_utterance(data: &[u8]) -> bool {
@@ -94,6 +95,14 @@ fn remember_command(candidate: &mut Option<String>, text: &str, commands: &crate
         // A longer non-command sentence supersedes an earlier partial match.
         *candidate = None;
     }
+}
+
+fn server_error(data: &[u8]) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_slice(data).ok()?;
+    let error = value.get("error")?;
+    let message = error.get("message").and_then(|message| message.as_str())
+        .or_else(|| error.as_str()).unwrap_or("Please try again later.");
+    Some(format!("Gemini could not complete transcription. {}", message))
 }
 
 fn finished_turn(data: &[u8]) -> bool {
@@ -268,12 +277,22 @@ pub async fn start_streaming(
         let mut last_final = String::new();
         let commands = crate::voice_commands::VoiceCommands::new_with_language(language.as_deref().unwrap_or("en"));
         let mut command_candidate = None;
+        let mut failure = None;
         while let Some(msg) = read.next().await {
             let turn_finished = match &msg {
                 Ok(Message::Text(text)) => finished_turn(text.as_bytes()),
                 Ok(Message::Binary(data)) => finished_turn(data),
                 _ => false,
             };
+            let api_error = match &msg {
+                Ok(Message::Text(text)) => server_error(text.as_bytes()),
+                Ok(Message::Binary(data)) => server_error(data),
+                _ => None,
+            };
+            if let Some(error) = api_error {
+                failure = Some(error);
+                break;
+            }
             match msg {
                 Ok(Message::Binary(bin)) => {
                     trace.observe(&bin);
@@ -348,11 +367,23 @@ pub async fn start_streaming(
                         })).await;
                     }
                 }
-                Ok(Message::Close(_)) => {
+                Ok(Message::Close(frame)) => {
+                    if let Some(frame) = frame {
+                        let code = u16::from(frame.code);
+                        if code != 1000 && code != 1001 {
+                            let reason = frame.reason.trim();
+                            failure = Some(if reason.is_empty() {
+                                format!("Gemini closed the connection ({}). Please try again.", code)
+                            } else {
+                                format!("Gemini closed the connection ({}). {}", code, reason)
+                            });
+                        }
+                    }
                     break;
                 }
                 Err(e) => {
                     eprintln!("[Gemini Live WS] Receive error: {:?}", e);
+                    failure = Some("The connection to Gemini was interrupted. Please try again.".to_string());
                     break;
                 }
                 _ => {}
@@ -361,9 +392,14 @@ pub async fn start_streaming(
                 break;
             }
         }
+        if let Some(message) = &failure {
+            eprintln!("[Gemini Live WS] {}", message);
+        }
         // An interrupted stream must not silently discard the visible preview.
         if let Some(text) = last_interim.filter(|text| !text.trim().is_empty()) {
-            let _ = transcript_tx_clone.send(GeminiUpdate::Unfinalized(text)).await;
+            let _ = transcript_tx_clone.send(GeminiUpdate::Unfinalized(text, failure)).await;
+        } else if let Some(message) = failure {
+            let _ = transcript_tx_clone.send(GeminiUpdate::Error(message)).await;
         }
         let _ = read_done_tx.send(());
     });
