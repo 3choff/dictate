@@ -481,6 +481,7 @@ micButton.addEventListener('pointerdown', (e) => {
     e.stopPropagation();
     ignoreNextMicClick = true; // prevent the synthesized click from toggling again
     if (!isRecording) {
+        if (currentSession) return;
         // Play start cue
         playBeep();
         // Immediate visual response
@@ -518,6 +519,7 @@ micButton.addEventListener('click', (e) => {
     e.preventDefault();
     e.stopPropagation();
     if (!isRecording) {
+        if (currentSession) return;
         // Play start cue
         playBeep();
         // Immediate visual response
@@ -553,6 +555,7 @@ listen('toggle-recording', () => {
 // Listen for push-to-talk start (no debounce for immediate response)
 listen('start-recording', async () => {
     if (!isRecording) {
+        if (currentSession) return;
         playBeep();
         isRecording = true;
         micButton.classList.add('recording');
@@ -702,6 +705,7 @@ rewriteBtn.addEventListener('click', async (e) => {
 async function toggleRecording() {
     // Kept for shortcut handlers; click path handles immediate UI
     if (!isRecording) {
+        if (currentSession) return;
         // Play start cue (may be blocked if not a user gesture)
         playBeep();
         // Mirror click behavior
@@ -794,14 +798,18 @@ async function startRecording() {
             }
         }
 
-        // Create and start recording session
-        currentSession = new RecordingSession(provider, audioCaptureManager, visualizer, compositionOwner);
-        await currentSession.start();
+        if (!isRecording || startId !== recordingStartId) return;
+
+        const session = new RecordingSession(provider, audioCaptureManager, visualizer, compositionOwner);
+        currentSession = session;
+        await session.start();
+        if (!isRecording || startId !== recordingStartId) return;
         
         // Auto-show window if it was hidden when dictation started
         try {
             const win = getCurrentWindow();
             const isVisible = await win.isVisible();
+            if (!isRecording || startId !== recordingStartId) return;
             if (!isVisible) {
                 await win.show();
                 windowAutoShownForDictation = true;
@@ -812,6 +820,8 @@ async function startRecording() {
             console.error('[AUTO-SHOW] Failed to check/show window:', e);
         }
         
+        if (!isRecording || startId !== recordingStartId) return;
+
         // UI was already set by the caller for immediate feedback
         status.textContent = i18n.t('main.recording');
         
@@ -825,6 +835,7 @@ async function startRecording() {
             );
         }
     } catch (error) {
+        if (!isRecording || startId !== recordingStartId) return;
         console.error('Error starting recording:', error);
         if (compositionOwner) await invoke('end_live_composition', { owner: compositionOwner }).catch(() => {});
         currentSession = null;
@@ -870,6 +881,8 @@ async function stopRecording(reason = 'recording control') {
     micWrapper?.classList.add('shimmer-reset');
     visualizerContainer?.classList.remove('active');
     status.textContent = i18n.t('main.pressToRecord');
+    visualizer?.stop();
+    scheduleCompactWindowCollapse();
 
     // Stop recording session (handles all cleanup)
     const stoppedSession = currentSession;
@@ -882,7 +895,6 @@ async function stopRecording(reason = 'recording control') {
         } catch (error) {
             console.error('Error stopping session:', error);
         }
-        if (currentSession === stoppedSession) currentSession = null;
     }
 
     // Schedule full cleanup to release mic after delay (keeps device warm for quick restart)
@@ -905,6 +917,7 @@ async function stopRecording(reason = 'recording control') {
     invoke('close_transcript_overlay').catch(e => 
         console.error('[Overlay] Failed to close:', e)
     );
+    if (currentSession === stoppedSession) currentSession = null;
 }
 
 // Compact mode toggle functionality
@@ -1016,8 +1029,9 @@ if (usesNativeCompactHover) {
             // Hit-test the final centered shapes, never the animated handle's
             // intermediate size. A collapsing pill must not immediately wake
             // itself because the cursor is inside its disappearing shoulders.
-            const width = idle ? 50 : 175;
-            const height = idle ? 6 : 35;
+            const compactStyle = getComputedStyle(document.body);
+            const width = idle ? parseFloat(compactStyle.getPropertyValue('--compact-idle-width')) : 175;
+            const height = idle ? parseFloat(compactStyle.getPropertyValue('--compact-idle-height')) : 35;
             const bounds = host ? {
                 left: host.left + (host.width - width) / 2,
                 right: host.left + (host.width + width) / 2,

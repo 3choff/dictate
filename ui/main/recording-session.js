@@ -11,6 +11,7 @@ export class RecordingSession {
         this.audioCaptureManager = audioCaptureManager;
         this.visualizer = visualizer;
         this.isActive = false;
+        this.startup = null;
     }
 
     /**
@@ -27,7 +28,8 @@ export class RecordingSession {
             console.log(`[Session] Starting with provider: ${this.provider.getName()}`);
             
             // Start provider (handles both audio capture and transcription)
-            await this.provider.start(this.audioCaptureManager, this.visualizer);
+            this.startup = this.provider.start(this.audioCaptureManager, this.visualizer);
+            await this.startup;
             
             this.isActive = true;
             console.log('[Session] Started successfully');
@@ -36,6 +38,8 @@ export class RecordingSession {
             console.error('[Session] Failed to start:', error);
             this.isActive = false;
             throw error;
+        } finally {
+            this.startup = null;
         }
     }
 
@@ -44,47 +48,28 @@ export class RecordingSession {
      * Coordinates cleanup of provider, visualizer, and audio capture
      */
     async stop() {
-        if (!this.isActive) {
-            console.warn('[Session] Not active');
+        // If Stop arrived during startup, wait for the provider to finish
+        // opening its resources so they can be stopped as well.
+        if (this.startup) {
+            try {
+                await this.startup;
+            } catch {
+                // A partially started provider can still have resources open.
+            }
+        } else if (!this.isActive) {
             return;
         }
 
         console.log('[Session] Stopping...');
         this.isActive = false;
-
+        this.visualizer.stop();
         try {
-            // Stop provider first (processes final segments, closes connections)
-            if (this.provider) {
-                try {
-                    await this.provider.stop();
-                } catch (error) {
-                    console.error('[Session] Error stopping provider:', error);
-                }
-            }
-
-            // Stop visualizer
-            if (this.visualizer) {
-                try {
-                    this.visualizer.stop();
-                } catch (error) {
-                    console.error('[Session] Error stopping visualizer:', error);
-                }
-            }
-
-            // Stop audio capture (but keep mic warm)
-            if (this.audioCaptureManager) {
-                try {
-                    await this.audioCaptureManager.stop();
-                } catch (error) {
-                    console.error('[Session] Error stopping audio capture:', error);
-                }
-            }
-
-            console.log('[Session] Stopped successfully');
-
-        } catch (error) {
-            console.error('[Session] Error during stop:', error);
+            // Freeze the audio input before the provider drains its final text.
+            await this.audioCaptureManager.stop();
+        } finally {
+            await this.provider.stop();
         }
+        console.log('[Session] Stopped successfully');
     }
 
     /**

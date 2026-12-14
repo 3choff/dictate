@@ -430,6 +430,31 @@ html.macos-vibrancy[data-theme="dark"] .settings-group-body {
     display: block;
 }
 
+/* The list lives inside the webview, so blur the settings content behind it.
+   AppKit's glass remains behind the entire window. */
+@media not (prefers-reduced-transparency: reduce) {
+    html.macos-vibrancy[data-theme="light"] .custom-options {
+        --dropdown-glass-fill: rgba(255, 255, 255, 0.74);
+        --dropdown-glass-edge: rgba(255, 255, 255, 0.85);
+    }
+
+    html.macos-vibrancy[data-theme="dark"] .custom-options {
+        --dropdown-glass-fill: rgba(30, 30, 32, 0.80);
+        --dropdown-glass-edge: rgba(255, 255, 255, 0.18);
+    }
+
+    @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+        html.macos-vibrancy .custom-options {
+            background-color: var(--dropdown-glass-fill, var(--secondary-fullbg));
+            -webkit-backdrop-filter: blur(18px) saturate(1.25);
+            backdrop-filter: blur(18px) saturate(1.25);
+            border-color: var(--dropdown-glass-edge, var(--border-color));
+            box-shadow: inset 0 1px 1px var(--dropdown-glass-edge, transparent),
+                        0 4px 12px rgba(0, 0, 0, 0.30);
+        }
+    }
+}
+
 .custom-option {
     padding: 10px;
     cursor: pointer;

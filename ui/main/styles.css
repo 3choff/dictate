@@ -28,7 +28,7 @@ body.transitioning.compact-exit {
 }
 
 html.macos-vibrancy .container,
-html.macos-vibrancy body.compact-mode:not(.compact-idle) .compact-handle {
+html.macos-vibrancy body.compact-mode .compact-handle {
     background-color: transparent;
     box-shadow: none;
 }
@@ -219,7 +219,7 @@ body:has(.mic-button.recording) .container:not([data-visualization="glowing_wave
     pointer-events: none;
 }
 
-.container[data-visualization="glowing_wave"].wave-active > .glowing-wave-layer {
+.container[data-visualization="glowing_wave"].wave-active:has(#micButton.recording) > .glowing-wave-layer {
     display: block;
 }
 
@@ -466,12 +466,14 @@ body.compact-mode .container::after {
 }
 
 /* One centered surface morphs from the pill into the idle handle. */
+body.compact-mode {
+    --compact-idle-width: 40px;
+    --compact-idle-height: 8px;
+}
+
 body.compact-mode.compact-idle .compact-handle {
-    width: 50px;
-    height: 6px;
-    border-radius: 30px;
-    background-color: var(--handle-color);
-    box-shadow: none;
+    width: var(--compact-idle-width);
+    height: var(--compact-idle-height);
     pointer-events: auto;
 }
 
@@ -591,7 +593,6 @@ body.compact-mode .audio-visualizer .bar {
 
 /* Match the visible 175x35 pill, not its 187x39 transparent animation host. */
 body.compact-mode .container[data-visualization="glowing_wave"] > .glowing-wave-layer {
-    display: block;
     inset: 2px 6px;
     opacity: 1;
     transition: opacity 130ms ease-out;
