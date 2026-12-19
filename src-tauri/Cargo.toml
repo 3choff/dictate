@@ -58,4 +58,5 @@ plist = "1.8"
 window-vibrancy = "=0.8.1"
 tauri-nspanel = { git = "https://github.com/ahkohd/tauri-nspanel", rev = "3ffa93ed14e0f8e857e43619b4157f2a685d35a4" }
 core-foundation = "0.10"
+core-foundation-09 = { package = "core-foundation", version = "0.9" }
 core-graphics = "0.23"

@@ -42,23 +42,9 @@ textarea {
     display: flex;
     justify-content: flex-end;
     align-items: center;
-    -webkit-app-region: drag;
 }
 
-.drag-indicator-container {
-    position: absolute;
-    left: 0;
-    right: 0;
-    display: flex;
-    justify-content: center;
-}
 
-.drag-indicator {
-    width: 40px;
-    height: 4px;
-    background-color: var(--handle-color);
-    border-radius: 2px;
-}
 
 .close-button {
     cursor: pointer;
@@ -1087,7 +1073,8 @@ html.macos-vibrancy[data-theme="dark"] .settings-group-body {
     color: var(--text-secondary);
 }
 .live-composition-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.live-composition-actions button {
+.live-composition-actions button,
+.settings-action-button {
     padding: 7px 10px;
     border-radius: 8px;
     border: 1px solid var(--border-color);
@@ -1095,4 +1082,5 @@ html.macos-vibrancy[data-theme="dark"] .settings-group-body {
     color: var(--text-color);
     cursor: pointer;
 }
-.live-composition-actions button:disabled { cursor: wait; opacity: 0.6; }
+.live-composition-actions button:disabled,
+.settings-action-button:disabled { cursor: wait; opacity: 0.6; }

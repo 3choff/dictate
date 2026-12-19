@@ -123,20 +123,7 @@ body:has(.mic-button.recording) .container:not([data-visualization="glowing_wave
     pointer-events: none;
 }
 
-.drag-indicator-container {
-    position: absolute;
-    left: 0;
-    right: 0;
-    display: flex;
-    justify-content: center;
-}
 
-.drag-indicator {
-    width: 40px;
-    height: 4px;
-    background-color: var(--handle-color);
-    border-radius: 2px;
-}
 
 .close-button {
     cursor: pointer;
@@ -425,9 +412,9 @@ body.compact-mode .container {
     border-radius: 30px;
     flex-direction: row;
     align-items: center;
-    /* 6px horizontal and 2px vertical headroom lets the surface overshoot
+    /* 10px horizontal and 4px vertical headroom lets the spring overshoot
        without ever reaching the fixed WebView boundary. */
-    padding: 8px 16px;
+    padding: 10px 20px;
     overflow: visible;
     /* The compact surface below owns the visual morph. The fixed-size host stays still. */
     background-color: transparent;
@@ -438,8 +425,9 @@ body.compact-mode .main-content {
     opacity: 1;
     transform: scale(1);
     transform-origin: center;
-    filter: blur(0);
-    transition: opacity 130ms ease-out 50ms, transform 180ms cubic-bezier(.2, .8, .2, 1), filter 130ms ease-out 50ms;
+    filter: none;
+    /* The compact spring controller animates content with its own delayed spring. */
+    transition: none;
 }
 
 body.compact-mode .compact-handle {
@@ -448,7 +436,7 @@ body.compact-mode .compact-handle {
     top: 50%;
     left: 50%;
     z-index: 0;
-    width: 175px;
+    width: 145px;
     height: 35px;
     border-radius: 30px;
     background-color: var(--primary-bg);
@@ -456,19 +444,20 @@ body.compact-mode .compact-handle {
     opacity: 1;
     pointer-events: none;
     transform: translate(-50%, -50%);
-    transition: width 450ms cubic-bezier(.2, 1.25, .3, 1), height 450ms cubic-bezier(.2, 1.25, .3, 1), border-radius 300ms ease-out, background-color 160ms ease-out, box-shadow 160ms ease-out;
+    /* Dimensions follow the spring controller, including interrupted motion. */
+    transition: background-color 160ms ease-out, box-shadow 160ms ease-out;
 }
 
-/* Keep the recording shimmer aligned to the visible 175x35 pill rather than
+/* Keep the recording shimmer aligned to the visible 145x35 pill rather than
    the slightly larger transparent host used for animation headroom. */
 body.compact-mode .container::after {
-    inset: 2px 6px;
+    inset: 4px 10px;
 }
 
 /* One centered surface morphs from the pill into the idle handle. */
 body.compact-mode {
-    --compact-idle-width: 40px;
-    --compact-idle-height: 8px;
+    --compact-idle-width: 41px;
+    --compact-idle-height: 9px;
 }
 
 body.compact-mode.compact-idle .compact-handle {
@@ -480,7 +469,7 @@ body.compact-mode.compact-idle .compact-handle {
 body.compact-mode.compact-idle .main-content {
     opacity: 0;
     transform: scale(0.4);
-    filter: blur(4px);
+    filter: none;
     pointer-events: none;
 }
 
@@ -579,7 +568,7 @@ body.compact-mode .audio-visualizer {
     transform: none;
     gap: 4px;
     flex: 1;
-    min-width: 90px;
+    min-width: 0;
     height: 20px;
     order: 2;
     /* Between microphone and rewrite controls */
@@ -591,9 +580,9 @@ body.compact-mode .audio-visualizer .bar {
     max-width: 8px;
 }
 
-/* Match the visible 175x35 pill, not its 187x39 transparent animation host. */
+/* Match the visible 145x35 pill, not its 165x43 transparent animation host. */
 body.compact-mode .container[data-visualization="glowing_wave"] > .glowing-wave-layer {
-    inset: 2px 6px;
+    inset: 4px 10px;
     opacity: 1;
     transition: opacity 130ms ease-out;
 }
@@ -658,4 +647,87 @@ body.compact-mode .api-key-tooltip::before {
 .tooltip-wrapper {
     display: inline-flex;
     align-items: center;
+}
+
+/* Compact idle mode offers a large Dictate action beside Rewrite. */
+.compact-dictate-label,
+.stop-icon {
+    display: none;
+}
+
+body.compact-mode:not(:has(#micButton.recording)) .mic-button-wrapper {
+    flex: 1;
+    width: auto !important;
+    max-width: none !important;
+    border-radius: 20px !important;
+}
+
+body.compact-mode:not(:has(#micButton.recording)) .mic-button {
+    justify-content: flex-start;
+    gap: 7px;
+    border-radius: 20px;
+}
+
+body.compact-mode:not(:has(#micButton.recording)) .compact-dictate-label {
+    display: block;
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-color);
+    pointer-events: none;
+}
+
+body.compact-mode:not(:has(#micButton.recording)) .audio-visualizer {
+    display: none !important;
+}
+
+.mic-button.recording > svg {
+    display: none;
+}
+
+.mic-button.recording .stop-icon {
+    display: block;
+    width: 16px;
+    height: 16px;
+    border-radius: 2px;
+    background-color: var(--accent-color);
+    pointer-events: none;
+}
+
+/* The entire visible pill is clickable, including its waveform and stop icon.
+   Keep WebKit's cursor consistent when pointer capture ends after a click. */
+body.compact-mode:not(.compact-idle) .container,
+body.compact-mode:not(.compact-idle) .container * {
+    cursor: pointer;
+}
+
+/* Theme-aware gray overlay for the expanded compact surface. */
+html.macos-vibrancy[data-theme="light"] {
+    --compact-glass-gray: 68, 71, 70;
+}
+
+html.macos-vibrancy[data-theme="dark"] {
+    --compact-glass-gray: 196, 199, 197;
+}
+
+html.macos-vibrancy body.compact-mode:not(.compact-idle):not(:has(#micButton.recording)) .compact-handle {
+    background-color: rgba(var(--compact-glass-gray), 0.04);
+}
+
+/* Match the visible Jot handle gray in both themes, independent of the backdrop. */
+body.compact-mode.compact-idle .compact-handle,
+html.macos-vibrancy body.compact-mode.compact-idle .compact-handle {
+    background-color: #dadbda;
+}
+
+body.compact-mode .mic-button.recording .stop-icon {
+    width: 10px;
+    height: 10px;
+}
+
+body.compact-mode:not(:has(#micButton.recording)) .main-content > .mic-button-wrapper {
+    position: static;
 }

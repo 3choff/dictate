@@ -38,6 +38,7 @@ pub async fn start_streaming_transcription(
     encoding: Option<String>,
     voice_commands_enabled: Option<bool>,
     smart_transcription: Option<bool>,
+    push_to_talk: Option<bool>,
 ) -> Result<String, String> {
     let composition_owner = services::text_insertion::composition_owner(&app, &insertion_mode).await?;
     // Get or create streaming state
@@ -725,6 +726,7 @@ pub async fn start_streaming_transcription(
                 if provider == "gemini-transcribe-live-1" { "gemini-transcribe-live-1" } else { "gemini-3.5-transcribe-live" },
                 gemini_language,
                 smart_transcription,
+                push_to_talk.unwrap_or(false),
             )
             .await
             .map_err(|e| format!("Failed to start Gemini Live: {}", e))?;

@@ -1,5 +1,6 @@
 // Import frontend modules
 import { AudioVisualizer } from './audio/audio-visualizer.js';
+import { animateCompactSurface } from './compact-spring.js';
 import { AudioCaptureManager } from './audio/audio-capture.js';
 import { createProvider } from './providers/provider-factory.js';
 
@@ -49,6 +50,8 @@ let ignoreNextRewriteClick = false;
 
 // Active recording session (unified lifecycle management)
 let currentSession = null;
+// Audio can be released before the provider finishes inserting text.
+let finalizing = null;
 
 // Track if window was auto-shown for dictation (to auto-hide on stop)
 let windowAutoShownForDictation = false;
@@ -96,7 +99,69 @@ if (/Mac/i.test(navigator.platform)) {
     requestAnimationFrame(syncMaterial);
 }
 const compactHandle = document.querySelector('.compact-handle');
+animateCompactSurface(compactHandle, document.querySelector('.main-content'));
 const status = { textContent: '' }; // Dummy status object since we don't have a status element
+
+let compactGesture = null;
+let suppressCompactClick = false;
+
+// Compact controls decide between a click and a drag before acting.
+mainContainer?.addEventListener('pointerdown', event => {
+    if (!isCompactMode()) return;
+    suppressCompactClick = false;
+    if (event.button !== 0 || !event.isPrimary ||
+        event.target.closest('.icon-button, .close-button') ||
+        document.body.classList.contains('compact-idle')) return;
+
+    const bounds = mainContainer.getBoundingClientRect();
+    if (Math.abs(event.clientX - (bounds.left + bounds.width / 2)) > 72.5 ||
+        Math.abs(event.clientY - (bounds.top + bounds.height / 2)) > 17.5) return;
+
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    ignoreNextMicClick = false;
+    suppressCompactClick = true;
+    compactGesture = {
+        pointerId: event.pointerId, x: event.clientX, y: event.clientY,
+        recording: isRecording
+    };
+    mainContainer.setPointerCapture(event.pointerId);
+}, true);
+
+mainContainer?.addEventListener('pointermove', event => {
+    const gesture = compactGesture;
+    if (!gesture || event.pointerId !== gesture.pointerId ||
+        Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) < 5) return;
+
+    compactGesture = null;
+    mainContainer.releasePointerCapture(event.pointerId);
+    getCurrentWindow?.().startDragging().catch(error => {
+        console.error('Failed to drag compact window:', error);
+    });
+});
+
+mainContainer?.addEventListener('pointerup', event => {
+    const gesture = compactGesture;
+    if (!gesture || event.pointerId !== gesture.pointerId) return;
+    compactGesture = null;
+    if (mainContainer.hasPointerCapture(event.pointerId)) {
+        mainContainer.releasePointerCapture(event.pointerId);
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (isCompactMode() && gesture.recording === isRecording) {
+        toggleRecording();
+    }
+}, true);
+
+mainContainer?.addEventListener('pointercancel', () => { compactGesture = null; });
+mainContainer?.addEventListener('lostpointercapture', () => { compactGesture = null; });
+mainContainer?.addEventListener('click', event => {
+    if (!suppressCompactClick) return;
+    suppressCompactClick = false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+}, true);
 
 // Drag unused window space manually so interactive controls retain WebView2's
 // normal hover cursor and pointer handling.
@@ -108,6 +173,11 @@ mainContainer?.addEventListener('pointerdown', (event) => {
     // With a fixed compact window, keep its invisible surrounding area inert
     // while idle: only the visible handle can begin a drag.
     if (document.body.classList.contains('compact-idle') && !event.target.closest('.compact-handle')) {
+        return;
+    }
+
+    // The open compact pill uses the click-versus-drag handler above.
+    if (isCompactMode() && !document.body.classList.contains('compact-idle')) {
         return;
     }
 
@@ -555,7 +625,12 @@ listen('toggle-recording', () => {
 // Listen for push-to-talk start (no debounce for immediate response)
 listen('start-recording', async () => {
     if (!isRecording) {
-        if (currentSession) return;
+        if (currentSession) {
+            if (/Mac/i.test(navigator.platform)) {
+                invoke('set_fn_recording_state', { active: false }).catch(() => {});
+            }
+            return;
+        }
         playBeep();
         isRecording = true;
         micButton.classList.add('recording');
@@ -703,7 +778,7 @@ rewriteBtn.addEventListener('click', async (e) => {
 });
 
 async function toggleRecording() {
-    // Kept for shortcut handlers; click path handles immediate UI
+    // Compact clicks and keyboard toggles share the same recording action.
     if (!isRecording) {
         if (currentSession) return;
         // Play start cue (may be blocked if not a user gesture)
@@ -734,7 +809,8 @@ async function toggleRecording() {
 
 async function startRecording() {
     const startId = ++recordingStartId;
-    let compositionOwner = null;
+    const insertionMode = INSERTION_MODE;
+    let session;
     try {
         await invoke('ensure_input_permission');
         // Cancel any scheduled microphone release
@@ -771,7 +847,7 @@ async function startRecording() {
             language: LANGUAGE,
             smartFormat: TEXT_FORMATTED,
             smartTranscription: SMART_TRANSCRIPTION_ENABLED,
-            insertionMode: INSERTION_MODE,
+            insertionMode,
             voiceCommandsEnabled: VOICE_COMMANDS_ENABLED,
             pushToTalkEnabled: PUSH_TO_TALK_ENABLED,
             invoke: invoke,
@@ -786,23 +862,17 @@ async function startRecording() {
         
         if (/Mac/i.test(navigator.platform)) {
             await startCueFinished;
-            // The user may release push-to-talk or stop while the cue plays.
-            if (!isRecording || startId !== recordingStartId) return;
         }
 
-        if (INSERTION_MODE === 'live_composition') {
-            compositionOwner = await invoke('begin_live_composition');
-            if (!isRecording || startId !== recordingStartId) {
-                await invoke('end_live_composition', { owner: compositionOwner }).catch(() => {});
-                return;
-            }
-        }
-
+        // The user may release push-to-talk or stop while the cue plays.
         if (!isRecording || startId !== recordingStartId) return;
-
-        const session = new RecordingSession(provider, audioCaptureManager, visualizer, compositionOwner);
+        session = new RecordingSession(provider, audioCaptureManager, visualizer);
         currentSession = session;
-        await session.start();
+        await session.start(finalizing, async () => {
+            if (insertionMode === 'live_composition') {
+                session.compositionOwner = await invoke('begin_live_composition');
+            }
+        });
         if (!isRecording || startId !== recordingStartId) return;
         
         // Auto-show window if it was hidden when dictation started
@@ -837,8 +907,16 @@ async function startRecording() {
     } catch (error) {
         if (!isRecording || startId !== recordingStartId) return;
         console.error('Error starting recording:', error);
-        if (compositionOwner) await invoke('end_live_composition', { owner: compositionOwner }).catch(() => {});
+        if (session) {
+            await session.releaseCapture();
+            if (session.provider.active) await session.provider.stop().catch(console.error);
+            if (session.compositionOwner) {
+                await invoke('end_live_composition', { owner: session.compositionOwner }).catch(() => {});
+            }
+            if (startId !== recordingStartId) return;
+        }
         currentSession = null;
+        scheduleMicRelease();
         showErrorOverlay(String(error), 5000);
         throw error;
     }
@@ -870,6 +948,13 @@ function getProviderDisplayName(provider) {
     return names[provider] || provider;
 }
 
+function scheduleMicRelease() {
+    clearTimeout(micReleaseTimer);
+    micReleaseTimer = setTimeout(() => {
+        if (!isRecording && !currentSession) audioCaptureManager.cleanup();
+    }, MIC_RELEASE_DELAY_MS);
+}
+
 async function stopRecording(reason = 'recording control') {
     console.info('[Session] Stop requested:', reason);
     ++recordingStartId;
@@ -884,23 +969,35 @@ async function stopRecording(reason = 'recording control') {
     visualizer?.stop();
     scheduleCompactWindowCollapse();
 
-    // Stop recording session (handles all cleanup)
-    const stoppedSession = currentSession;
-    if (stoppedSession) {
-        try {
-            await stoppedSession.stop();
-            if (stoppedSession.compositionOwner && stoppedSession.provider.getType() !== 'streaming') {
-                await invoke('end_live_composition', { owner: stoppedSession.compositionOwner }).catch(() => {});
+    const stopId = recordingStartId;
+    const session = currentSession;
+    currentSession = null;
+    if (session) {
+        const previous = finalizing;
+        const released = session.releaseCapture();
+        const finished = (async () => {
+            await released;
+            await previous?.finished;
+            try {
+                await session.finish();
+            } catch (error) {
+                console.error('Error stopping session:', error);
+                showErrorOverlay(String(error));
+            } finally {
+                if (session.compositionOwner && (session.getProviderType() !== 'streaming' || !session.started)) {
+                    await invoke('end_live_composition', { owner: session.compositionOwner }).catch(() => {});
+                }
             }
-        } catch (error) {
-            console.error('Error stopping session:', error);
-        }
+        })();
+        finalizing = { released, finished };
+        await finished;
+        if (finalizing?.finished === finished) finalizing = null;
     }
 
-    // Schedule full cleanup to release mic after delay (keeps device warm for quick restart)
-    micReleaseTimer = setTimeout(() => {
-        audioCaptureManager.cleanup();
-    }, MIC_RELEASE_DELAY_MS);
+    // An older Stop must never hide or release a restarted recording.
+    if (stopId !== recordingStartId) return;
+
+    scheduleMicRelease();
     
     // Auto-hide window if it was auto-shown for this dictation session
     if (windowAutoShownForDictation) {
@@ -917,7 +1014,6 @@ async function stopRecording(reason = 'recording control') {
     invoke('close_transcript_overlay').catch(e => 
         console.error('[Overlay] Failed to close:', e)
     );
-    if (currentSession === stoppedSession) currentSession = null;
 }
 
 // Compact mode toggle functionality
@@ -1016,8 +1112,14 @@ if (usesNativeCompactHover) {
         try {
             const pointer = await invoke('compact_pointer_position');
             const target = pointer ? document.elementFromPoint(pointer.x, pointer.y) : null;
+            const pillBounds = mainContainer?.getBoundingClientRect();
+            const overDictateArea = Boolean(pointer && pillBounds && isCompactMode()
+                && !document.body.classList.contains(COMPACT_IDLE_CLASS)
+                && Math.abs(pointer.x - (pillBounds.left + pillBounds.width / 2)) <= 72.5
+                && Math.abs(pointer.y - (pillBounds.top + pillBounds.height / 2)) <= 17.5);
             await invoke('update_main_cursor', {
-                pointer: Boolean(target && getComputedStyle(target).cursor === 'pointer')
+                pointer: overDictateArea ||
+                    Boolean(target && getComputedStyle(target).cursor === 'pointer')
             });
             const micBounds = micWrapper?.getBoundingClientRect();
             setMicrophoneHovered(Boolean(pointer && micBounds
@@ -1030,7 +1132,7 @@ if (usesNativeCompactHover) {
             // intermediate size. A collapsing pill must not immediately wake
             // itself because the cursor is inside its disappearing shoulders.
             const compactStyle = getComputedStyle(document.body);
-            const width = idle ? parseFloat(compactStyle.getPropertyValue('--compact-idle-width')) : 175;
+            const width = idle ? parseFloat(compactStyle.getPropertyValue('--compact-idle-width')) : 145;
             const height = idle ? parseFloat(compactStyle.getPropertyValue('--compact-idle-height')) : 35;
             const bounds = host ? {
                 left: host.left + (host.width - width) / 2,
@@ -1054,6 +1156,16 @@ if (usesNativeCompactHover) {
             pointerCheckPending = false;
         }
     }, 75);
+}
+
+if (/Mac/i.test(navigator.platform)) {
+    const syncFnRecording = () => invoke('set_fn_recording_state', {
+        active: isRecording
+    }).catch(error => console.warn('[Fn] State update failed:', error));
+    new MutationObserver(syncFnRecording).observe(micButton, {
+        attributes: true, attributeFilter: ['class']
+    });
+    listen('fn-shortcut-error', event => showErrorOverlay(String(event.payload)));
 }
 
 const compactActivityObserver = new MutationObserver(() => {

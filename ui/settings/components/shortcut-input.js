@@ -133,6 +133,33 @@ export class ShortcutInput {
         wrapper.appendChild(restoreBtn);
         inputContainer.appendChild(wrapper);
         
+        if (/Mac/i.test(navigator.platform) && this.id === 'shortcut-toggle-recording') {
+            const fnButton = document.createElement('button');
+            fnButton.type = 'button';
+            fnButton.className = 'settings-action-button';
+            fnButton.style.alignSelf = 'flex-start';
+            fnButton.textContent = 'Use Fn';
+            fnButton.addEventListener('click', () => {
+                input.value = 'Fn';
+                help.hidden = false;
+                this.changeCallback?.('Fn');
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+                input.blur();
+            });
+            inputContainer.appendChild(fnButton);
+            inputContainer.style.flexDirection = 'column';
+            inputContainer.style.alignItems = 'stretch';
+            inputContainer.style.maxWidth = '220px';
+            const help = document.createElement('p');
+            help.id = this.id + '-fn-help';
+            help.hidden = true;
+            input.addEventListener('change', () => { help.hidden = input.value !== 'Fn'; });
+            help.textContent = 'For Fn, set System Settings → Keyboard → Press 🌐 key to → Do Nothing. With Push-to-Talk enabled, hold Fn to dictate, or press Space while holding Fn for hands-free. Press Fn again to stop.';
+            help.style.fontSize = '12px';
+            help.style.color = 'var(--text-secondary)';
+            inputContainer.appendChild(help);
+        }
+
         container.appendChild(labelDiv);
         container.appendChild(inputContainer);
         
@@ -181,6 +208,8 @@ export class ShortcutInput {
         const input = document.getElementById(this.id);
         if (input) {
             input.value = this.formatShortcut(value);
+            const help = document.getElementById(this.id + '-fn-help');
+            if (help) help.hidden = value !== 'Fn';
         }
     }
 

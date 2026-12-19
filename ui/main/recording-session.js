@@ -12,64 +12,88 @@ export class RecordingSession {
         this.visualizer = visualizer;
         this.isActive = false;
         this.startup = null;
+        this.capture = null;
+        this.started = false;
+        this.stopped = false;
     }
 
     /**
      * Start the recording session
      * Coordinates provider and audio capture startup
      */
-    async start() {
-        if (this.isActive) {
-            console.warn('[Session] Already active');
-            return;
-        }
-
-        try {
-            console.log(`[Session] Starting with provider: ${this.provider.getName()}`);
-            
-            // Start provider (handles both audio capture and transcription)
-            this.startup = this.provider.start(this.audioCaptureManager, this.visualizer);
-            await this.startup;
-            
-            this.isActive = true;
-            console.log('[Session] Started successfully');
-            
-        } catch (error) {
-            console.error('[Session] Failed to start:', error);
-            this.isActive = false;
-            throw error;
-        } finally {
-            this.startup = null;
-        }
+    async start(previous = null, prepare = async () => {}) {
+        if (this.startup) return this.startup;
+        this.startup = this.startProvider(previous, prepare);
+        await this.startup;
+        this.isActive = !this.stopped;
     }
 
-    /**
-     * Stop the recording session
-     * Coordinates cleanup of provider, visualizer, and audio capture
-     */
-    async stop() {
-        // If Stop arrived during startup, wait for the provider to finish
-        // opening its resources so they can be stopped as well.
-        if (this.startup) {
-            try {
-                await this.startup;
-            } catch {
-                // A partially started provider can still have resources open.
-            }
-        } else if (!this.isActive) {
+    async startProvider(previous, prepare) {
+        if (!previous) {
+            await prepare();
+            if (this.stopped) return;
+            await this.provider.start(this.audioCaptureManager, this.visualizer);
+            this.started = true;
             return;
         }
 
-        console.log('[Session] Stopping...');
+        // A previous final may still own the text field. Capture immediately
+        // after it releases the mic and hand off the audio in order.
+        const chunks = [];
+        let receive = (samples, rate) => chunks.push([samples, rate]);
+        this.capture = previous.released.then(async () => {
+            if (this.stopped) return;
+            const audio = this.audioCaptureManager;
+            const context = await audio.start((samples, rate) => receive(samples, rate));
+            if (!this.stopped) {
+                this.visualizer.connect(context, audio.getSourceNode());
+                this.visualizer.start();
+            }
+            return context;
+        });
+        const context = await this.capture;
+        await previous.finished;
+        if (this.stopped && !chunks.length) return;
+        await prepare();
+        const capture = {
+            start: async callback => {
+                // Worklet frames continue to append during replay.
+                for (const chunk of chunks) await callback(...chunk);
+                chunks.length = 0;
+                receive = callback;
+                return context;
+            },
+            getSourceNode: () => this.audioCaptureManager.getSourceNode()
+        };
+        // The visualizer is already connected, or a later session now owns it.
+        await this.provider.start(capture, { connect() {}, start() {} });
+        this.started = true;
+    }
+
+    async releaseCapture() {
+        this.stopped = true;
+        // A buffered session can release the mic before its provider starts.
+        try {
+            await (this.capture || this.startup);
+        } catch {
+            // A failed startup may still have resources to close.
+        }
         this.isActive = false;
         this.visualizer.stop();
+        await this.audioCaptureManager.stop();
+    }
+
+    async stop() {
+        await this.releaseCapture();
+        await this.finish();
+    }
+
+    async finish() {
         try {
-            // Freeze the audio input before the provider drains its final text.
-            await this.audioCaptureManager.stop();
+            await this.startup;
         } finally {
-            await this.provider.stop();
+            if (this.provider.active) await this.provider.stop();
         }
-        console.log('[Session] Stopped successfully');
     }
 
     /**

@@ -10,6 +10,39 @@ import { i18n } from '../shared/i18n.js';
 const { invoke } = window.__TAURI__?.core || {};
 const { getCurrentWindow } = window.__TAURI__?.window || {};
 
+// Match the main window: drag headings and unused space, while controls keep
+// their normal pointer and editing behavior.
+document.querySelector('.window-frame')?.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || !event.isPrimary) return;
+
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (target.closest(
+        'button, a, input, textarea, select, label, [role="button"], [role="slider"], ' +
+        '[contenteditable]:not([contenteditable="false"]), .close-button, ' +
+        '.sidebar-item, .custom-select-wrapper, .custom-options'
+    )) return;
+
+    // Some settings actions are clickable spans or divs.
+    for (let element = target; element; element = element.parentElement) {
+        const style = getComputedStyle(element);
+        if (style.cursor === 'pointer' || style.cursor === 'text' ||
+            style.userSelect === 'text') return;
+
+        // Leave the scrollbar gutter available for normal scrolling.
+        if (element.scrollHeight > element.clientHeight &&
+            element.offsetWidth > element.clientWidth) {
+            const rect = element.getBoundingClientRect();
+            if (event.clientX >= rect.left + element.clientLeft + element.clientWidth) return;
+        }
+    }
+
+    event.preventDefault();
+    getCurrentWindow?.().startDragging().catch(error => {
+        console.error('Failed to drag Settings window:', error);
+    });
+});
+
 if (/Mac/i.test(navigator.platform)) {
     document.documentElement.classList.add('macos-vibrancy');
 }

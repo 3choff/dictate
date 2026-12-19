@@ -16,6 +16,14 @@ mod voice_commands;
 use commands::streaming::StreamingState;
 use commands::settings::Settings;
 
+#[tauri::command]
+fn set_fn_recording_state(active: bool) {
+    #[cfg(target_os = "macos")]
+    services::fn_shortcut::recording(active);
+    #[cfg(not(target_os = "macos"))]
+    let _ = active;
+}
+
 pub fn register_shortcuts(app: &AppHandle) {
     // Load settings to get custom shortcuts
     let settings = match commands::settings::get_settings_sync(app) {
@@ -29,6 +37,9 @@ pub fn register_shortcuts(app: &AppHandle) {
     let gs = app.global_shortcut();
     let shortcuts = &settings.keyboard_shortcuts;
     let push_to_talk = settings.push_to_talk_enabled;
+
+    #[cfg(target_os = "macos")]
+    services::fn_shortcut::configure(app, shortcuts.toggle_recording == "Fn", push_to_talk);
 
     // Toggle recording (supports both push-to-talk and toggle modes)
     if let Ok(shortcut) = shortcuts.toggle_recording.parse::<Shortcut>() {
@@ -678,6 +689,7 @@ pub fn run() {
             commands::get_settings,
             commands::save_settings,
             commands::reregister_shortcuts,
+            set_fn_recording_state,
             commands::apply_theme,
             commands::open_settings_window,
             commands::exit_app,

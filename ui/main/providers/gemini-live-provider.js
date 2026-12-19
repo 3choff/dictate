@@ -35,6 +35,7 @@ export class GeminiLiveProvider extends BaseProvider {
             language: streamLanguage,
             smartFormat: this.smartFormat,
             smartTranscription: this.smartTranscription,
+            pushToTalk: this.pushToTalkEnabled,
             insertionMode: this.insertionMode,
             encoding: 'linear16',  // PCM16 format
             voiceCommandsEnabled: this.voiceCommandsEnabled

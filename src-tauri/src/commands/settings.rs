@@ -747,21 +747,11 @@ pub async fn update_main_cursor(window: tauri::WebviewWindow, pointer: bool) -> 
     {
         let native_window = window.clone();
         window.run_on_main_thread(move || {
-            use tauri_nspanel::objc2_app_kit::{NSCursor, NSEvent, NSWindow};
-            let Some(mtm) = tauri_nspanel::objc2::MainThreadMarker::new() else { return };
+            use tauri_nspanel::objc2_app_kit::NSWindow;
             if let Ok(raw) = native_window.ns_window() {
+                // The WebviewWindow keeps this AppKit window alive on the main thread.
                 let native = unsafe { &*(raw as *const NSWindow) };
-                let front = NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(
-                    NSEvent::mouseLocation(), 0, mtm,
-                );
-                // Another window or app under the pointer owns its own cursor.
-                if front == native.windowNumber() && native.isVisible() {
-                    if pointer {
-                        NSCursor::pointingHandCursor().set();
-                    } else {
-                        NSCursor::arrowCursor().set();
-                    }
-                }
+                crate::services::macos::set_panel_cursor(native, pointer);
             }
         }).map_err(|error| error.to_string())?;
     }
@@ -792,10 +782,10 @@ pub fn compact_pointer_position(window: tauri::WebviewWindow) -> Result<Option<t
 }
 
 const DEFAULT_MAIN_WINDOW_HEIGHT: f64 = 90.0;
-// The transparent host is slightly larger than the visible 175x35 pill so its
+// The transparent host is slightly larger than the visible 145x35 pill so its
 // spring overshoot is never clipped by the native WebView boundary.
-pub const COMPACT_MAIN_WINDOW_WIDTH: f64 = 187.0;
-pub const COMPACT_MAIN_WINDOW_HEIGHT: f64 = 39.0;
+pub const COMPACT_MAIN_WINDOW_WIDTH: f64 = 165.0;
+pub const COMPACT_MAIN_WINDOW_HEIGHT: f64 = 43.0;
 
 /// Resize around the current window center when switching compact mode on or off.
 async fn resize_main_window_centered(

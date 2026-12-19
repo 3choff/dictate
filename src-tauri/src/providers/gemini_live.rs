@@ -182,6 +182,7 @@ pub async fn start_streaming(
     model: &'static str,
     language: Option<String>,
     smart_transcription: Option<bool>,
+    push_to_talk: bool,
 ) -> Result<(
     tokio::sync::mpsc::Sender<Vec<u8>>,
     tokio::sync::mpsc::Receiver<GeminiUpdate>,
@@ -204,11 +205,12 @@ pub async fn start_streaming(
     };
 
     if trace_enabled() {
-        eprintln!("[Gemini Live trace] setup model={} mode={} endpointing=server insertion=append", model, mode);
+        eprintln!("[Gemini Live trace] setup model={} mode={} endpointing={} insertion=append",
+            model, mode, if push_to_talk { "manual" } else { "server" });
     }
 
     // Send initial setup message to initialize the session
-    let setup_msg = serde_json::json!({
+    let mut setup_msg = serde_json::json!({
         "setup": {
             "model": format!("models/{}", model),
             "generationConfig": {
@@ -221,7 +223,38 @@ pub async fn start_streaming(
         }
     });
     
+    if push_to_talk {
+        setup_msg["setup"]["realtimeInputConfig"] = serde_json::json!({
+            "automaticActivityDetection": { "disabled": true }
+        });
+    }
+
     write.send(Message::Text(serde_json::to_string(&setup_msg)?)).await?;
+    // Activity markers and audio are valid only after server setup succeeds.
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while let Some(message) = read.next().await {
+            let data = match message? {
+                Message::Text(text) => text.into_bytes(),
+                Message::Binary(data) => data,
+                Message::Close(_) => return Err("Gemini closed during setup".to_string().into()),
+                _ => continue,
+            };
+            if let Some(error) = server_error(&data) {
+                return Err(error.into());
+            }
+            let response: serde_json::Value = serde_json::from_slice(&data)?;
+            if response.get("setupComplete").is_some() {
+                return Ok::<(), Box<dyn std::error::Error + Send + Sync>>(());
+            }
+        }
+        Err("Gemini disconnected during setup".to_string().into())
+    }).await.map_err(|_| "Gemini setup timed out")??;
+
+    if push_to_talk {
+        let start = serde_json::json!({ "realtimeInput": { "activityStart": {} } });
+        write.send(Message::Text(start.to_string())).await?;
+    }
+
     
     // Create channels for communication
     let (audio_tx, mut audio_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(100);
@@ -237,7 +270,11 @@ pub async fn start_streaming(
             if audio_data.is_empty() {
                 sender_stopping.store(true, std::sync::atomic::Ordering::SeqCst);
                 if trace_enabled() { eprintln!("[Gemini Live stop] requesting final transcript"); }
-                let end = serde_json::json!({"realtimeInput": {"audioStreamEnd": true}});
+                let end = if push_to_talk {
+                    serde_json::json!({ "realtimeInput": { "activityEnd": {} } })
+                } else {
+                    serde_json::json!({ "realtimeInput": { "audioStreamEnd": true } })
+                };
                 let _ = write.send(Message::Text(end.to_string())).await;
                 // Keep reading until the final turn completes, not a fixed delay.
                 if tokio::time::timeout(std::time::Duration::from_secs(8), read_done_rx).await.is_err() {

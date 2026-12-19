@@ -374,6 +374,59 @@ pub fn configure_dictation_window(window: &tauri::WebviewWindow) -> tauri::Resul
     Ok(())
 }
 
+/// The panel leaves another app active so dictation keeps its destination.
+/// In that state NSCursor::set can update only our local cursor. Allow the
+/// current process to set the displayed cursor just for this call.
+pub fn set_panel_cursor(window: &tauri_nspanel::objc2_app_kit::NSWindow, pointer: bool) {
+    use core_foundation::{base::CFTypeRef, bundle::CFBundle, string::CFStringRef};
+    use tauri_nspanel::objc2_app_kit::{NSApplication, NSCursor, NSEvent, NSWindow};
+
+    let Some(mtm) = tauri_nspanel::objc2::MainThreadMarker::new() else { return };
+    if !window.isVisible() || window.windowNumber() !=
+        NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(NSEvent::mouseLocation(), 0, mtm)
+    {
+        return;
+    }
+    let cursor = if pointer { NSCursor::pointingHandCursor() } else { NSCursor::arrowCursor() };
+    if NSApplication::sharedApplication(mtm).isActive() {
+        cursor.set();
+        return;
+    }
+
+    // These CoreGraphics symbols are private. Resolve them optionally so
+    // macOS versions without them can still use ordinary AppKit cursors.
+    type MainConnection = unsafe extern "C" fn() -> i32;
+    type SetProperty = unsafe extern "C" fn(i32, i32, CFStringRef, CFTypeRef) -> i32;
+    static API: std::sync::OnceLock<Option<(MainConnection, SetProperty)>> = std::sync::OnceLock::new();
+    let api = API.get_or_init(|| {
+        let bundle = CFBundle::bundle_with_identifier(CFString::new("com.apple.CoreGraphics"))?;
+        let main = bundle.function_pointer_for_name(CFString::new("CGSMainConnectionID"));
+        let set = bundle.function_pointer_for_name(CFString::new("CGSSetConnectionProperty"));
+        if main.is_null() || set.is_null() {
+            return None;
+        }
+        // SAFETY: The symbols above use the respective CoreGraphics C signatures.
+        Some(unsafe {
+            (std::mem::transmute::<*const _, MainConnection>(main),
+             std::mem::transmute::<*const _, SetProperty>(set))
+        })
+    });
+    let Some((main, set)) = api else {
+        cursor.set();
+        return;
+    };
+    let connection = unsafe { main() };
+    let key = CFString::from_static_string("SetsCursorInBackground");
+    let enable = |enabled: bool| unsafe {
+        set(connection, connection, key.as_concrete_TypeRef(), CFBoolean::from(enabled).as_CFTypeRef())
+    };
+    let enabled = enable(true) == 0;
+    cursor.set();
+    if enabled {
+        enable(false);
+    }
+}
+
 /// NSGlassEffectView follows the window's visual activation independently of
 /// its theme. These private AppKit queries control that visual state only.
 /// Install overrides on DictationPanel, preserving its non-key input behavior.

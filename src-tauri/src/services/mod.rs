@@ -14,3 +14,6 @@ pub mod login_item;
 #[cfg(target_os = "macos")]
 pub mod composition;
 pub mod text_insertion;
+
+#[cfg(target_os = "macos")]
+pub mod fn_shortcut;

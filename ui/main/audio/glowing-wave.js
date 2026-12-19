@@ -253,13 +253,17 @@ export class GlowingWave {
         const accent = style.getPropertyValue('--accent-color').trim();
         const background = style.backgroundColor;
         const fallbackBackground = style.getPropertyValue('--primary-bg').trim();
-        const key = `${accent}|${background}|${fallbackBackground}`;
+        const lightTheme = document.documentElement.dataset.theme === 'light';
+        const key = `${accent}|${background}|${fallbackBackground}|${lightTheme}`;
         if (key === this.paletteKey) return;
         this.paletteKey = key;
         this.palette = createAccentPalette(
             parseThemeColor(accent, this.colors.activeFrom),
             parseThemeColor(background, parseThemeColor(fallbackBackground, { r: 22, g: 22, b: 22 }))
         );
+        // The low-alpha outer edge fades to white on light surfaces. Keep the
+        // blue body, highlights, opacity and dark-theme palette unchanged.
+        if (lightTheme) this.palette.dark = { r: 255, g: 255, b: 255 };
     }
 
     setColors(colors) {
