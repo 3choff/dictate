@@ -8,15 +8,33 @@ body {
     overflow: hidden;
 }
 
+body {
+    /* Keep the native host still and leave room for the spring's overshoot. */
+    padding: 10px;
+    box-sizing: border-box;
+}
+
 .menu {
+    position: relative;
     width: 120px;
-    padding: 2px;
+    padding: 3px;
+    box-sizing: border-box;
+}
+
+.menu-surface {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
     background-color: var(--primary-bg);
     border: 1px solid var(--divider-color);
     border-radius: 12px;
     box-shadow: inset -1px 0px 2px 0px var(--shadow-light);
     backdrop-filter: blur(12px);
     box-sizing: border-box;
+}
+
+.menu-content {
+    position: relative;
 }
 
 .menu-item {
@@ -32,7 +50,7 @@ body {
     cursor: pointer;
 }
 
-html.macos-vibrancy .menu {
+html.macos-vibrancy .menu-surface {
     background-color: transparent;
     border-color: transparent;
     box-shadow: none;
@@ -64,4 +82,12 @@ html.macos-vibrancy .menu {
 .menu-item.danger:hover {
     background-color: var(--active-bg);
     color: var(--active-text);
+}
+
+/* The initial document and each warm-up stay invisible until ready to paint. */
+html.menu-preloading .menu-content {
+    opacity: 0 !important;
+}
+html.menu-preloading .menu-surface {
+    visibility: hidden;
 }

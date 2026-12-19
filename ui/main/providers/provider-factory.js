@@ -20,7 +20,6 @@ import { GeminiLiveProvider } from './gemini-live-provider.js';
  * Create a provider instance
  * @param {string} serviceName - The API service name (e.g., 'groq', 'deepgram')
  * @param {Object} config - Provider configuration
- * @param {string} config.apiKey - API key for the service
  * @param {string} config.language - Language code or 'multilingual'
  * @param {boolean} config.smartFormat - Enable smart formatting
  * @param {string} config.insertionMode - Text insertion mode ('typing' or 'clipboard')

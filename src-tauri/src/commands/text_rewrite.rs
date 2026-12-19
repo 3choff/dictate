@@ -4,41 +4,18 @@ use tauri::AppHandle;
 /// Rewrite text using the selected provider and prompting instructions
 /// This command loads the provider selection and API key from settings
 #[tauri::command]
-pub async fn rewrite_text(app: AppHandle, text: String, prompt: String, api_key: String) -> Result<String, String> {
+pub async fn rewrite_text(app: AppHandle, text: String, prompt: String) -> Result<String, String> {
     // Validate inputs
     if text.trim().is_empty() {
         return Err("No text provided".to_string());
     }
     
     // Load settings to get rewrite provider
-    let settings = crate::commands::settings::get_settings(app)
-        .await
-        .map_err(|e| format!("Failed to load settings: {}", e))?;
-    
-    // Get selected rewrite provider (default: groq)
+    super::settings::migrate_settings(&app)?;
+    let settings = super::settings::get_settings_sync(&app)?;
     let provider = &settings.rewrite_provider;
-    
-    // Get the appropriate API key for the selected provider
-    let provider_api_key = match provider.as_str() {
-        "sambanova" => &settings.sambanova_api_key,
-        "fireworks" => &settings.fireworks_api_key,
-        "gemini-flash" | "gemini-flash-lite" | "gemini-hydrogen" => &settings.gemini_api_key,
-        "mistral" => &settings.mistral_api_key,
-        "inception" | "inception-mercury-3" => &settings.inception_api_key,
-        _ => &settings.groq_api_key,  // Default to groq
-    };
-    
-    // Use the provider's key if available, otherwise fall back to the passed key (for backward compatibility)
-    let active_key = if !provider_api_key.trim().is_empty() {
-        provider_api_key
-    } else {
-        &api_key
-    };
-    
-    if active_key.trim().is_empty() {
-        return Err("API key is not set".to_string());
-    }
-    
+    let active_key = crate::services::credentials::required(provider)?;
+
     // Route to the selected provider
     let result = match provider.as_str() {
         "sambanova" => providers::sambanova::rewrite_text(text, prompt, active_key.to_string()).await,

@@ -221,10 +221,7 @@ export class TranscriptionSection {
         }
         
         Object.entries(this.apiKeyFields).forEach(([provider, field]) => {
-            const key = provider + 'ApiKey';
-            if (settings[key]) {
-                field.setValue(settings[key]);
-            }
+            field.setSaved(Boolean(settings.credentials?.[provider]));
         });
 
         if (settings.wordCorrectionThreshold !== undefined) {
@@ -249,10 +246,6 @@ export class TranscriptionSection {
             customWords: this.customWordsList.getValue(),
             wordCorrectionEnabled: this.wordCorrectionToggle.getValue()
         };
-        
-        Object.entries(this.apiKeyFields).forEach(([provider, field]) => {
-            values[provider + 'ApiKey'] = field.getValue();
-        });
         
         return values;
     }

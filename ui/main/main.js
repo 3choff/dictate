@@ -52,6 +52,12 @@ let ignoreNextRewriteClick = false;
 let currentSession = null;
 // Audio can be released before the provider finishes inserting text.
 let finalizing = null;
+function syncConfigurationActivity() {
+    invoke('set_configuration_activity', {
+        busy: Boolean(isRecording || currentSession || finalizing || document.getElementById('rewriteBtn')?.classList.contains('loading'))
+    }).catch(error => console.warn('Could not update configuration activity:', error));
+}
+
 
 // Track if window was auto-shown for dictation (to auto-hide on stop)
 let windowAutoShownForDictation = false;
@@ -98,6 +104,12 @@ if (/Mac/i.test(navigator.platform)) {
     };
     requestAnimationFrame(syncMaterial);
 }
+new MutationObserver(syncConfigurationActivity).observe(micButton, {
+    attributes: true, attributeFilter: ['class']
+});
+new MutationObserver(syncConfigurationActivity).observe(rewriteBtn, {
+    attributes: true, attributeFilter: ['class']
+});
 const compactHandle = document.querySelector('.compact-handle');
 animateCompactSurface(compactHandle, document.querySelector('.main-content'));
 const status = { textContent: '' }; // Dummy status object since we don't have a status element
@@ -187,17 +199,17 @@ mainContainer?.addEventListener('pointerdown', (event) => {
 });
 
 
-// API key and insertion mode will be loaded from settings
-let GROQ_API_KEY = '';
-let SAMBANOVA_API_KEY = '';
-let FIREWORKS_API_KEY = '';
-let GEMINI_API_KEY = '';
-let MISTRAL_API_KEY = '';
-let DEEPGRAM_API_KEY = '';
-let CARTESIA_API_KEY = '';
-let ELEVENLABS_API_KEY = '';
-let INCEPTION_API_KEY = '';
-let CRISPERWHISPER_API_KEY = '';
+// Only credential presence is exposed to the WebView.
+let SAVED_API_KEYS = {};
+function hasApiKey(service) {
+    const shared = {
+        'gemini-live': 'gemini', 'gemini-transcribe': 'gemini',
+        'gemini-transcribe-live-1': 'gemini', 'gemini-flash': 'gemini',
+        'gemini-flash-lite': 'gemini', 'gemini-hydrogen': 'gemini',
+        'inception-mercury-3': 'inception', 'voxtral': 'mistral'
+    };
+    return service === 'crisperwhisper' || Boolean(SAVED_API_KEYS[shared[service] || service]);
+}
 let API_SERVICE = 'groq';
 let SMART_TRANSCRIPTION_ENABLED = true;
 
@@ -429,16 +441,7 @@ async function loadSettings() {
         // Initialize i18n
         await i18n.init(settings.app_language);
 
-        GROQ_API_KEY = settings.groq_api_key || '';
-        SAMBANOVA_API_KEY = settings.sambanova_api_key || '';
-        FIREWORKS_API_KEY = settings.fireworks_api_key || '';
-        GEMINI_API_KEY = settings.gemini_api_key || '';
-        MISTRAL_API_KEY = settings.mistral_api_key || '';
-        DEEPGRAM_API_KEY = settings.deepgram_api_key || '';
-        CARTESIA_API_KEY = settings.cartesia_api_key || '';
-        ELEVENLABS_API_KEY = settings.elevenlabs_api_key || '';
-        INCEPTION_API_KEY = settings.inception_api_key || '';
-        CRISPERWHISPER_API_KEY = settings.crisperwhisper_api_key || '';
+        SAVED_API_KEYS = settings.credentials || {};
         API_SERVICE = settings.api_service || 'groq';
         INSERTION_MODE = settings.insertion_mode || 'typing';
         if (INSERTION_MODE === 'live_composition' && !/Mac/i.test(navigator.platform)) INSERTION_MODE = 'typing';
@@ -461,7 +464,7 @@ async function loadSettings() {
             await invoke('close_transcript_overlay').catch(() => {});
         }
         
-        console.log(`[Settings] Loaded: provider=${API_SERVICE} lang=${LANGUAGE} formatted=${TEXT_FORMATTED} voiceCmds=${VOICE_COMMANDS_ENABLED} audioCues=${AUDIO_CUES_ENABLED} pushToTalk=${PUSH_TO_TALK_ENABLED} rewriteMode=${REWRITE_MODE} groqKeySet=${Boolean(GROQ_API_KEY)} sambaKeySet=${Boolean(SAMBANOVA_API_KEY)} fireworksKeySet=${Boolean(FIREWORKS_API_KEY)} geminiKeySet=${Boolean(GEMINI_API_KEY)} mistralKeySet=${Boolean(MISTRAL_API_KEY)} deepgramKeySet=${Boolean(DEEPGRAM_API_KEY)} cartesiaKeySet=${Boolean(CARTESIA_API_KEY)}`);
+        console.log(`[Settings] Loaded: provider=${API_SERVICE} lang=${LANGUAGE} formatted=${TEXT_FORMATTED} voiceCmds=${VOICE_COMMANDS_ENABLED} audioCues=${AUDIO_CUES_ENABLED} pushToTalk=${PUSH_TO_TALK_ENABLED} rewriteMode=${REWRITE_MODE} groqKeySet=${Boolean(SAVED_API_KEYS.groq)} sambaKeySet=${Boolean(SAVED_API_KEYS.sambanova)} fireworksKeySet=${Boolean(SAVED_API_KEYS.fireworks)} geminiKeySet=${Boolean(SAVED_API_KEYS.gemini)} mistralKeySet=${Boolean(SAVED_API_KEYS.mistral)} deepgramKeySet=${Boolean(SAVED_API_KEYS.deepgram)} cartesiaKeySet=${Boolean(SAVED_API_KEYS.cartesia)}`);
         
         // Restore/sync compact mode state (without animation when loading from settings)
         const isCurrentlyCompact = document.body.classList.contains('compact-mode');
@@ -480,6 +483,7 @@ async function loadSettings() {
         visualizer.setStyle(settings.visualization_style || 'bars');
     } catch (error) {
         console.error('Failed to load settings:', error);
+        showErrorOverlay(String(error));
     } finally {
         isLoadingSettings = false;
     }
@@ -671,27 +675,11 @@ async function performRewrite() {
     let windowAutoShownForRewrite = false;
     
     try {
-        // Determine the correct API key based on the selected rewrite provider
-        const rewriteApiKeyMap = {
-            'groq': GROQ_API_KEY,
-            'sambanova': SAMBANOVA_API_KEY,
-            'fireworks': FIREWORKS_API_KEY,
-            'gemini-flash': GEMINI_API_KEY,
-            'gemini-flash-lite': GEMINI_API_KEY,
-            'gemini-hydrogen': GEMINI_API_KEY,
-            'mistral': MISTRAL_API_KEY,
-            'inception': INCEPTION_API_KEY,
-            'inception-mercury-3': INCEPTION_API_KEY
-        };
-        
-        const rewriteApiKey = rewriteApiKeyMap[REWRITE_PROVIDER];
-        
-        if (!rewriteApiKey) {
+        if (!hasApiKey(REWRITE_PROVIDER)) {
             showErrorOverlay(i18n.t('main.apiKeyMissing'));
-            console.warn(`API key not set for rewrite provider: ${REWRITE_PROVIDER}`);
             return;
         }
-        
+
         // Auto-show window if it was hidden when rewrite started
         try {
             const win = getCurrentWindow();
@@ -730,8 +718,7 @@ async function performRewrite() {
 
         const correctedText = await invoke('rewrite_text', {
             text: selectedText,
-            prompt: prompt,
-            apiKey: rewriteApiKey
+            prompt: prompt
         });
         // Insert corrected text via clipboard regardless of settings
         await invoke('insert_text', { 
@@ -819,31 +806,12 @@ async function startRecording() {
             micReleaseTimer = null;
         }
         
-        // Get API key for selected service
-        const apiKeyMap = {
-            'groq': GROQ_API_KEY,
-            'gemini': GEMINI_API_KEY,
-            'gemini-transcribe': GEMINI_API_KEY,
-            'gemini-live': GEMINI_API_KEY,
-            'gemini-transcribe-live-1': GEMINI_API_KEY,
-            'mistral': MISTRAL_API_KEY,
-            'sambanova': SAMBANOVA_API_KEY,
-            'fireworks': FIREWORKS_API_KEY,
-            'deepgram': DEEPGRAM_API_KEY,
-            'cartesia': CARTESIA_API_KEY,
-            'elevenlabs': ELEVENLABS_API_KEY,
-            'voxtral': MISTRAL_API_KEY,
-            'crisperwhisper': CRISPERWHISPER_API_KEY || 'none'
-        };
-        
-        const apiKey = apiKeyMap[API_SERVICE];
-        if (!apiKey) {
+        if (!hasApiKey(API_SERVICE)) {
             throw new Error(i18n.t('main.apiKeyMissing'));
         }
-        
+
         // Create provider instance
         const provider = createProvider(API_SERVICE, {
-            apiKey: apiKey,
             language: LANGUAGE,
             smartFormat: TEXT_FORMATTED,
             smartTranscription: SMART_TRANSCRIPTION_ENABLED,
@@ -916,6 +884,7 @@ async function startRecording() {
             if (startId !== recordingStartId) return;
         }
         currentSession = null;
+        syncConfigurationActivity();
         scheduleMicRelease();
         showErrorOverlay(String(error), 5000);
         throw error;
@@ -995,6 +964,7 @@ async function stopRecording(reason = 'recording control') {
     }
 
     // An older Stop must never hide or release a restarted recording.
+    syncConfigurationActivity();
     if (stopId !== recordingStartId) return;
 
     scheduleMicRelease();
@@ -1272,6 +1242,11 @@ listen('sparkle-trigger', async () => {
 });
 
 // Listen for settings changes
+listen('credentials-changed', async () => {
+    try { SAVED_API_KEYS = await invoke('credential_status'); }
+    catch (error) { showErrorOverlay(String(error)); }
+});
+
 listen('settings-changed', async () => {
     await loadSettings();
 });

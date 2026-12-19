@@ -58,20 +58,46 @@ textarea {
     height: 16px;
 }
 
+body {
+    padding: 10px;
+    box-sizing: border-box;
+}
+
 .window-frame {
-    background-color: var(--primary-bg);
-    /* border: 1px solid rgba(252, 252, 252, 0.08); */
-    box-shadow: inset -1px 0px 2px 0px rgba(255, 255, 255, 0.15);
+    position: relative;
     border-radius: 14px;
     box-sizing: border-box;
+    height: calc(100vh - 20px);
+}
+
+/* Keep the first document frame invisible until its glass and text are ready. */
+html.settings-preloading .settings-content-frame {
+    opacity: 0 !important;
+}
+html.settings-preloading .settings-surface {
+    visibility: hidden;
+}
+
+.settings-surface {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background-color: var(--primary-bg);
+    box-shadow: inset -1px 0px 2px 0px rgba(255, 255, 255, 0.15);
+    border-radius: inherit;
+}
+
+.settings-content-frame {
+    position: relative;
+    height: 100%;
+    border-radius: inherit;
     overflow: hidden;
-    height: 100vh;
     display: flex;
     flex-direction: column;
 }
 
-/* AppKit draws the Settings backdrop and its edge in both themes. */
-html.macos-vibrancy .window-frame {
+/* AppKit draws the backdrop and edge, following the animated surface bounds. */
+html.macos-vibrancy .settings-surface {
     background-color: transparent;
     box-shadow: none;
 }
@@ -1084,3 +1110,34 @@ html.macos-vibrancy[data-theme="dark"] .settings-group-body {
 }
 .live-composition-actions button:disabled,
 .settings-action-button:disabled { cursor: wait; opacity: 0.6; }
+
+/* Credential values are entered explicitly and never populated from storage. */
+.credential-actions, .settings-backup-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+}
+.settings-description {
+    color: var(--text-secondary);
+    font-size: 12px;
+    line-height: 1.5;
+    margin: 8px 0;
+    overflow-wrap: anywhere;
+}
+.settings-backup .settings-group-body { display: block; }
+
+
+.settings-error {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    padding: 10px;
+    border: 1px solid var(--accent-color);
+    border-radius: 8px;
+    background: var(--primary-bg);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+
+#settings-operation-status:empty { display: none; }

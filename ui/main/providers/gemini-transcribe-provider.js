@@ -18,7 +18,7 @@ export class GeminiTranscribeProvider extends BatchProvider {
     async transcribeSegment(wavBytes) {
         await this.invoke('transcribe_audio_segment', {
             audioData: Array.from(wavBytes),
-            apiKey: this.apiKey,
+
             apiService: 'gemini-transcribe',
             language: this.language,
             textFormatted: this.smartFormat,

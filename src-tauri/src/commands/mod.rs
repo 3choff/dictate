@@ -15,3 +15,8 @@ pub use settings::*;
 
 pub mod live_composition;
 pub use live_composition::*;
+
+pub mod credentials;
+pub use credentials::*;
+pub mod backup;
+pub use backup::*;

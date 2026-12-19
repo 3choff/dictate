@@ -163,10 +163,7 @@ export class RewriteSection {
         }
         
         Object.entries(this.apiKeyFields).forEach(([provider, field]) => {
-            const key = provider + 'ApiKey';
-            if (settings[key]) {
-                field.setValue(settings[key]);
-            }
+            field.setSaved(Boolean(settings.credentials?.[provider]));
         });
     }
 
@@ -176,10 +173,6 @@ export class RewriteSection {
             rewriteProvider: this.rewriteProviderField.getValue(),
             customRewritePrompt: this.promptTextarea.value
         };
-        
-        Object.entries(this.apiKeyFields).forEach(([provider, field]) => {
-            values[provider + 'ApiKey'] = field.getValue();
-        });
         
         return values;
     }

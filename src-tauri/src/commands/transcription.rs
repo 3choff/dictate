@@ -9,7 +9,6 @@ use tauri::{AppHandle, Manager, Emitter};
 pub async fn transcribe_audio_segment(
     app: AppHandle,
     audio_data: Vec<u8>,
-    api_key: String,
     insertion_mode: String,
     language: Option<String>,
     text_formatted: Option<bool>,
@@ -23,10 +22,10 @@ pub async fn transcribe_audio_segment(
         return Err("No audio data provided".to_string());
     }
     
-    if api_key.trim().is_empty() {
-        return Err("API key is not set".to_string());
-    }
-    
+    let service = api_service.unwrap_or_else(|| "groq".to_string());
+    super::settings::migrate_settings(&app)?;
+    let api_key = services::credentials::required(&service)?;
+
     // Normalize language: 'multilingual' or empty -> None (auto-detect)
     let normalized_lang = match language.as_deref() {
         None => None,
@@ -36,7 +35,6 @@ pub async fn transcribe_audio_segment(
     };
 
     // Route to selected provider (default: Groq)
-    let service = api_service.unwrap_or_else(|| "groq".to_string());
     let result: Result<String, String> = match service.as_str() {
         "sambanova" => providers::sambanova::transcribe_verbose(audio_data, api_key, normalized_lang)
             .await
@@ -91,7 +89,7 @@ pub async fn transcribe_audio_segment(
     
     // Apply word correction if custom words are configured
     // Load settings to get custom words and threshold
-    if let Ok(settings) = crate::commands::settings::get_settings(app.clone()).await {
+    if let Ok(settings) = crate::commands::settings::get_settings_sync(&app) {
         if settings.word_correction_enabled && !settings.custom_words.is_empty() {
             formatted = services::word_correction::apply_custom_words(
                 &formatted,

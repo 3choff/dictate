@@ -5,7 +5,6 @@
 
 export class BaseProvider {
     constructor(config) {
-        this.apiKey = config.apiKey;
         this.language = config.language || 'multilingual';
         this.smartFormat = config.smartFormat !== false;
         this.insertionMode = config.insertionMode || 'typing';

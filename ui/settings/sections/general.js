@@ -1,5 +1,6 @@
 import { SelectField } from '../components/select-field.js';
 import { ToggleSwitch } from '../components/toggle-switch.js';
+import { createSettingsBackup } from '../components/settings-backup.js';
 import { Tooltip } from '../../shared/tooltip.js';
 import { i18n } from '../../shared/i18n.js';
 
@@ -123,6 +124,7 @@ export class GeneralSection {
         `;
         section.appendChild(pttWarning);
         
+        section.appendChild(createSettingsBackup());
         return section;
     }
 

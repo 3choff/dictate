@@ -34,12 +34,18 @@ pub fn frontend_ready(app: AppHandle, window: tauri::WebviewWindow) -> Result<()
 }
 
 #[tauri::command]
-pub async fn present_tray_menu(window: tauri::WebviewWindow) -> Result<(), String> {
+pub async fn present_tray_menu(window: tauri::WebviewWindow, preload: Option<bool>) -> Result<bool, String> {
     if window.label() != "tray_menu" { return Err("Invalid menu window".into()); }
-    window.show().map_err(|error| error.to_string())?;
-    window.set_focus().map_err(|error| error.to_string())?;
-    crate::monitor_app_menu(window);
-    Ok(())
+    let was_visible = window.is_visible().map_err(|error| error.to_string())?;
+    #[cfg(target_os = "macos")]
+    if preload == Some(false) && !was_visible {
+        // A focus loss or outside click dismissed the menu during warm-up.
+        return Ok(false);
+    }
+    show_prepared_window(&window, preload == Some(true)).await?;
+    let visible = window.is_visible().map_err(|error| error.to_string())?;
+    if visible && !was_visible { crate::monitor_app_menu(window); }
+    Ok(visible)
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
@@ -55,25 +61,8 @@ pub enum VisualizationStyle {
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Settings {
-    pub groq_api_key: String,
-    #[serde(default)]
-    pub sambanova_api_key: String,
-    #[serde(default)]
-    pub fireworks_api_key: String,
-    #[serde(default)]
-    pub gemini_api_key: String,
-    #[serde(default)]
-    pub mistral_api_key: String,
-    #[serde(default)]
-    pub deepgram_api_key: String,
-    #[serde(default)]
-    pub cartesia_api_key: String,
-    #[serde(default)]
-    pub elevenlabs_api_key: String,
-    #[serde(default)]
-    pub inception_api_key: String,
-    #[serde(default)]
-    pub crisperwhisper_api_key: String,
+    #[serde(default, skip_deserializing, skip_serializing_if = "HashMap::is_empty")]
+    pub credentials: HashMap<String, bool>,
     #[serde(default = "default_prompts")]
     pub prompts: HashMap<String, String>,
     #[serde(default)]
@@ -304,16 +293,7 @@ fn default_prompts() -> HashMap<String, String> {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            groq_api_key: String::new(),
-            sambanova_api_key: String::new(),
-            fireworks_api_key: String::new(),
-            gemini_api_key: String::new(),
-            mistral_api_key: String::new(),
-            deepgram_api_key: String::new(),
-            cartesia_api_key: String::new(),
-            elevenlabs_api_key: String::new(),
-            inception_api_key: String::new(),
-            crisperwhisper_api_key: String::new(),
+            credentials: HashMap::new(),
             prompts: default_prompts(),
             compact_mode: false,
             visualization_style: VisualizationStyle::default(),
@@ -351,7 +331,7 @@ fn default_close_to_tray() -> bool {
     true
 }
 
-fn get_settings_path(app: &AppHandle) -> Result<PathBuf, String> {
+pub(super) fn get_settings_path(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
         .app_data_dir()
         .map_err(|e| e.to_string())
@@ -361,63 +341,92 @@ fn get_settings_path(app: &AppHandle) -> Result<PathBuf, String> {
         })
 }
 
-// Synchronous version for startup
+// Serialize read/modify/write operations, including migration and geometry saves.
+static SETTINGS_IO: Mutex<()> = Mutex::new(());
+
 pub fn get_settings_sync(app: &AppHandle) -> Result<Settings, String> {
-    let settings_path = get_settings_path(app)?;
-    
-    if !settings_path.exists() {
-        return Ok(Settings::default());
-    }
-    
-    let content = fs::read_to_string(&settings_path)
-        .map_err(|e| format!("Failed to read settings: {}", e))?;
-    
-    serde_json::from_str(&content)
-        .map_err(|e| format!("Failed to parse settings JSON: {}", e))
+    let _guard = SETTINGS_IO.lock().map_err(|_| "Settings storage is busy")?;
+    read_settings(app)
 }
 
-#[tauri::command]
-pub async fn get_settings(app: AppHandle) -> Result<Settings, String> {
-    get_settings_sync(&app)
+fn read_settings(app: &AppHandle) -> Result<Settings, String> {
+    let path = get_settings_path(app)?;
+    if !path.exists() { return Ok(Settings::default()); }
+    let value: serde_json::Value = serde_json::from_slice(&fs::read(&path)
+        .map_err(|_| "Could not read settings")?).map_err(|_| "Settings JSON is invalid")?;
+    let settings: Settings = serde_json::from_value(value)
+        .map_err(|_| "Settings have an invalid format")?;
+    Ok(settings)
 }
 
-// Internal save function with optional event emission
-async fn save_settings_internal(app: &AppHandle, settings: Settings, emit_event: bool) -> Result<(), String> {
-    let settings_path = get_settings_path(app)?;
-    
-    let content = serde_json::to_string_pretty(&settings)
-        .map_err(|e| e.to_string())?;
-    
-    // Write and explicitly sync to disk
+pub(super) fn write_json(path: &std::path::Path, value: &serde_json::Value) -> Result<(), String> {
     use std::io::Write;
-    let mut file = std::fs::File::create(&settings_path)
-        .map_err(|e| format!("Failed to create settings file: {}", e))?;
-    file.write_all(content.as_bytes())
-        .map_err(|e| format!("Failed to write settings: {}", e))?;
-    file.sync_all()
-        .map_err(|e| format!("Failed to sync settings to disk: {}", e))?;
-    
-    // Only emit event if requested (skip for internal changes like window position)
-    if emit_event {
-        if let Some(main_window) = app.get_webview_window("main") {
-            let _ = main_window.emit("settings-changed", ());
-        }
+    let bytes = serde_json::to_vec_pretty(value).map_err(|_| "Could not serialize settings")?;
+    atomicwrites::AtomicFile::new(path, atomicwrites::AllowOverwrite).write(|file| {
+        file.write_all(&bytes)?;
+        file.sync_all()
+    }).map_err(|_| "Could not safely write the settings file".to_string())
+}
+
+fn write_settings(path: &std::path::Path, settings: &Settings) -> Result<(), String> {
+    let mut value = serde_json::to_value(settings).map_err(|_| "Could not serialize settings")?;
+    value.as_object_mut().unwrap().remove("credentials");
+    write_json(path, &value)
+}
+
+pub(super) fn migrate_settings(app: &AppHandle) -> Result<(), String> {
+    let _guard = SETTINGS_IO.lock().map_err(|_| "Settings storage is busy")?;
+    let path = get_settings_path(app)?;
+    if !path.exists() { return Ok(()); }
+    let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&path)
+        .map_err(|_| "Could not read settings")?).map_err(|_| "Settings JSON is invalid")?;
+    if crate::services::credentials::migrate(&mut value)? {
+        // Preserve unrelated fields while removing only legacy credentials.
+        write_json(&path, &value)?;
     }
-    
     Ok(())
 }
 
 #[tauri::command]
-pub async fn save_settings(app: AppHandle, mut settings: Settings) -> Result<(), String> {
-    // Preserve internal state that shouldn't be overwritten by frontend saves
-    // (compact_mode is toggled via toggle_compact_mode, window position is auto-saved)
-    if let Ok(existing) = get_settings(app.clone()).await {
-        settings.compact_mode = existing.compact_mode;
-        settings.main_window_position = existing.main_window_position;
+pub async fn get_settings(app: AppHandle) -> Result<Settings, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        migrate_settings(&app)?;
+        let mut settings = get_settings_sync(&app)?;
+        settings.credentials = crate::services::credentials::status()?;
+        Ok(settings)
+    }).await.map_err(|_| "Could not load settings".to_string())?
+}
+
+pub(super) async fn save_settings_internal(app: &AppHandle, settings: Settings, emit_event: bool) -> Result<(), String> {
+    {
+        // A failed migration prevents all writes to the legacy file.
+        migrate_settings(app)?;
+        let _guard = SETTINGS_IO.lock().map_err(|_| "Settings storage is busy")?;
+        write_settings(&get_settings_path(app)?, &settings)?;
     }
-    
-    // Public API always emits event (used by settings window)
-    save_settings_internal(&app, settings, true).await
+    if emit_event { let _ = app.emit("settings-changed", ()); }
+    Ok(())
+}
+
+/// Internal changes update only their own fields under the same write lock.
+fn edit_settings(app: &AppHandle, edit: impl FnOnce(&mut Settings)) -> Result<(), String> {
+    migrate_settings(app)?;
+    let _guard = SETTINGS_IO.lock().map_err(|_| "Settings storage is busy")?;
+    let mut settings = read_settings(app)?;
+    edit(&mut settings);
+    write_settings(&get_settings_path(app)?, &settings)
+}
+
+#[tauri::command]
+pub async fn save_settings(app: AppHandle, mut settings: Settings) -> Result<(), String> {
+    super::backup::validate(&settings)?;
+    edit_settings(&app, |existing| {
+        settings.compact_mode = existing.compact_mode;
+        settings.main_window_position = existing.main_window_position.take();
+        *existing = settings;
+    })?;
+    let _ = app.emit("settings-changed", ());
+    Ok(())
 }
 
 #[tauri::command]
@@ -427,7 +436,7 @@ pub async fn open_settings_window(app: AppHandle) -> Result<(), String> {
     }
 
     // Settings window size (sized for tallest section to avoid scrollbars)
-    const SETTINGS_WIDTH: f64 = 430.0;
+    const SETTINGS_WIDTH: f64 = 450.0; // 430px content plus spring headroom
     const SETTINGS_HEIGHT: f64 = 600.0;
     const GAP: f64 = 10.0;
     
@@ -612,12 +621,12 @@ pub async fn exit_app(app: AppHandle, quit_state: tauri::State<'_, QuitState>) -
 }
 
 #[tauri::command]
-pub async fn update_settings_size(app: AppHandle, width: f64, height: f64) -> Result<(), String> {
+pub async fn update_settings_size(app: AppHandle, width: f64, height: f64) -> Result<bool, String> {
     if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
         return Err("Invalid settings dimensions".into());
     }
     // Safety: if settings window is gone, nothing to do
-    let Some(settings_wnd) = app.get_webview_window("settings") else { return Ok(()); };
+    let Some(settings_wnd) = app.get_webview_window("settings") else { return Ok(false); };
 
     // Get main window + monitor for positioning math
     let main_window = app.get_webview_window("main").ok_or("Main window not found")?;
@@ -693,13 +702,40 @@ pub async fn update_settings_size(app: AppHandle, width: f64, height: f64) -> Re
         rx.await.map_err(|error| error.to_string())??;
     }
 
-    // Show (and focus) the window once we have applied the real size
-    if !settings_wnd.is_visible().map_err(|e| e.to_string())? {
-        settings_wnd.show().map_err(|e| e.to_string())?;
-        let _ = settings_wnd.set_focus();
-    }
+    // The frontend prepares the initial glass bounds and text opacity while
+    // hidden, then presents the window. Resizing a visible window never replays it.
+    Ok(!settings_wnd.is_visible().map_err(|error| error.to_string())?)
+}
 
-    Ok(())
+// Shared native warm-up for Settings and both context menu entry points.
+async fn show_prepared_window(window: &tauri::WebviewWindow, preload: bool) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        // Order the window in with zero alpha first. AppKit can prepare its active
+        // glass appearance without exposing a cold, uncomposited first frame.
+        let native_window = window.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        window.run_on_main_thread(move || {
+            let result = (|| {
+                let pointer = native_window.ns_window().map_err(|error| error.to_string())?;
+                let native = unsafe { &*(pointer as *const tauri_nspanel::objc2_app_kit::NSWindow) };
+                native.setAlphaValue(if preload { 0.0 } else { 1.0 });
+                Ok::<(), String>(())
+            })();
+            let _ = tx.send(result);
+        }).map_err(|error| error.to_string())?;
+        rx.await.map_err(|error| error.to_string())??;
+    }
+    #[cfg(not(target_os = "macos"))]
+    if preload { return Ok(()); }
+    window.show().map_err(|error| error.to_string())?;
+    window.set_focus().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn present_settings_window(window: tauri::WebviewWindow, preload: Option<bool>) -> Result<(), String> {
+    if window.label() != "settings" { return Err("Invalid settings window".into()); }
+    show_prepared_window(&window, preload == Some(true)).await
 }
 
 const DEFAULT_MAIN_WINDOW_WIDTH: f64 = 145.0;
@@ -707,7 +743,7 @@ const DEFAULT_MAIN_WINDOW_WIDTH: f64 = 145.0;
 /// Follow the animated web surface inside its transparent native host.
 #[tauri::command]
 pub async fn update_main_material_bounds(window: tauri::WebviewWindow, x: f64, y: f64, width: f64, height: f64, radius: f64, shown: Option<bool>) -> Result<(), String> {
-    if !["main", "transcript_overlay", "error_overlay"].contains(&window.label()) || ![x, y, width, height, radius].iter().all(|v| v.is_finite()) || width <= 0.0 || height <= 0.0 || radius < 0.0 {
+    if !["main", "transcript_overlay", "error_overlay", "tray_menu", "settings"].contains(&window.label()) || ![x, y, width, height, radius].iter().all(|v| v.is_finite()) || width <= 0.0 || height <= 0.0 || radius < 0.0 {
         return Err("Invalid main material bounds".into());
     }
     #[cfg(target_os = "macos")]
@@ -788,7 +824,7 @@ pub const COMPACT_MAIN_WINDOW_WIDTH: f64 = 165.0;
 pub const COMPACT_MAIN_WINDOW_HEIGHT: f64 = 43.0;
 
 /// Resize around the current window center when switching compact mode on or off.
-async fn resize_main_window_centered(
+pub(super) async fn resize_main_window_centered(
     window: &tauri::WebviewWindow,
     target_width: f64,
     target_height: f64,
@@ -857,7 +893,7 @@ pub async fn toggle_compact_mode(app: AppHandle, enabled: bool) -> Result<(), St
         .ok_or("Main window not found")?;
     
     // Load current settings
-    let mut settings = get_settings(app.clone()).await?;
+    let settings = get_settings_sync(&app)?;
     
     // println!("[COMPACT] Current settings.compact_mode={}", settings.compact_mode);
     
@@ -886,8 +922,7 @@ pub async fn toggle_compact_mode(app: AppHandle, enabled: bool) -> Result<(), St
     }
     
     // Save compact mode preference without emitting event (UI is handled by main.js toggleCompactMode)
-    settings.compact_mode = enabled;
-    save_settings_internal(&app, settings, false).await?;
+    edit_settings(&app, |settings| settings.compact_mode = enabled)?;
     
     // println!("[COMPACT] Toggle complete, saved settings");
     
@@ -905,10 +940,9 @@ pub async fn emit_toggle_view(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn save_window_position(app: AppHandle, x: i32, y: i32) -> Result<(), String> {
-    let mut settings = get_settings(app.clone()).await?;
-    settings.main_window_position = Some(WindowPosition { x, y });
-    // Don't emit event - frontend doesn't need to reload for position changes
-    save_settings_internal(&app, settings, false).await
+    edit_settings(&app, |settings| {
+        settings.main_window_position = Some(WindowPosition { x, y });
+    })
 }
 
 #[tauri::command]
@@ -980,9 +1014,7 @@ pub async fn reregister_shortcuts(app: AppHandle) -> Result<(), String> {
         .map_err(|e| format!("Failed to unregister shortcuts: {}", e))?;
     
     // Re-register with new shortcuts from settings
-    crate::register_shortcuts(&app);
-    
-    Ok(())
+    crate::register_shortcuts(&app)
 }
 
 #[tauri::command]
@@ -1058,7 +1090,7 @@ pub async fn update_tray_menu_size(
     let scale = tray_menu_wnd.scale_factor().map_err(|e| e.to_string())?;
     let menu_w_px = width * scale;
     let menu_h_px = height * scale;
-    let gap_px = 2.0 * scale;
+    let gap_px = 12.0 * scale;
 
     tray_menu_wnd
         .set_size(tauri::Size::Logical(tauri::LogicalSize { width, height }))
@@ -1142,6 +1174,11 @@ pub async fn get_autostart_enabled(app: AppHandle) -> Result<bool, String> {
 
 #[tauri::command]
 pub async fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<(), String> {
+    update_autostart(&app, enabled).await?;
+    edit_settings(&app, |settings| settings.autostart_enabled = enabled)
+}
+
+pub(super) async fn update_autostart(app: &AppHandle, enabled: bool) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     crate::services::login_item::update(&app, Some(enabled)).await?;
     #[cfg(not(target_os = "macos"))]
@@ -1154,11 +1191,6 @@ pub async fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<(), 
             autostart_manager.disable().map_err(|e| e.to_string())?;
         }
     }
-    
-    // Also update the setting
-    let mut settings = get_settings(app.clone()).await?;
-    settings.autostart_enabled = enabled;
-    save_settings_internal(&app, settings, false).await?;
     
     Ok(())
 }

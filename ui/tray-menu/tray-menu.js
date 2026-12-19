@@ -1,3 +1,6 @@
+import { waitForPaint } from '../shared/window-presentation.js';
+import { BLOOM, CONTENT, advanceSpring } from '../shared/spring.js';
+
 const { invoke } = window.__TAURI__?.core || {};
 const { getCurrentWindow } = window.__TAURI__?.window || {};
 
@@ -5,7 +8,64 @@ if (/Mac/i.test(navigator.platform)) {
     document.documentElement.classList.add('macos-vibrancy');
 }
 
+const nativeGlass = document.documentElement.classList.contains('macos-vibrancy');
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let opening = 0;
+let animationFrame = null;
+let warming = false;
+
+function cancelOpening() {
+    opening++;
+    warming = false;
+    if (animationFrame !== null) cancelAnimationFrame(animationFrame);
+    animationFrame = null;
+}
+
+async function drawOpening(shape, text, fromBottom) {
+    const surface = document.querySelector('.menu-surface');
+    const content = document.querySelector('.menu-content');
+    surface.style.transformOrigin = fromBottom ? 'center bottom' : 'center top';
+    surface.style.transform = `scale(${0.9 + shape * 0.1}, ${0.84 + shape * 0.16})`;
+    content.style.opacity = Math.max(0, Math.min(1, text));
+    if (nativeGlass && invoke) {
+        const rect = surface.getBoundingClientRect();
+        await invoke('update_main_material_bounds', {
+            x: rect.x, y: rect.y, width: rect.width, height: rect.height,
+            radius: 12, shown: true,
+        });
+    }
+}
+
+function animateOpening(token, fromBottom) {
+    const shape = { position: 0, velocity: 0 };
+    const text = { position: 0, velocity: 0 };
+    let last = performance.now();
+    const contentAfter = last + 50;
+    async function tick(now) {
+        animationFrame = null;
+        if (token !== opening) return;
+        const elapsed = Math.min(0.05, Math.max(0, (now - last) / 1000));
+        const contentElapsed = Math.min(0.05, Math.max(0, (now - Math.max(last, contentAfter)) / 1000));
+        last = now;
+        advanceSpring(shape, 1, BLOOM, elapsed);
+        advanceSpring(text, 1, CONTENT, contentElapsed);
+        try {
+            // Await native bounds before scheduling another frame: never queue stale masks.
+            await drawOpening(shape.position, text.position, fromBottom);
+        } catch (error) {
+            console.error('Could not animate menu material:', error);
+            await safeHide();
+            return;
+        }
+        if (token === opening && (shape.position !== 1 || text.position !== 1)) {
+            animationFrame = requestAnimationFrame(tick);
+        }
+    }
+    animationFrame = requestAnimationFrame(tick);
+}
+
 async function safeHide() {
+    cancelOpening();
     try {
         const w = getCurrentWindow();
         await w.hide();
@@ -46,8 +106,8 @@ async function sendMenuSize() {
     if (!el) return;
 
     const r = el.getBoundingClientRect();
-    const width = Math.ceil(r.width);
-    const height = Math.ceil(r.height);
+    const width = Math.ceil(r.width) + 20;
+    const height = Math.ceil(r.height) + 20;
 
     if (Math.abs(width - lastSentSize.width) < 1 && Math.abs(height - lastSentSize.height) < 1) return;
     lastSentSize = { width, height };
@@ -63,6 +123,11 @@ function scheduleSendMenuSize() {
 }
 
 async function init() {
+    reducedMotion.addEventListener('change', async () => {
+        if (warming) return;
+        cancelOpening();
+        try { await drawOpening(1, 1, !!window.__TRAY_OPEN_FROM_BOTTOM__); } catch (_) {}
+    });
     window.addEventListener('blur', () => {
         safeHide();
     });
@@ -128,11 +193,39 @@ async function init() {
     window.__presentTrayMenu = async () => {
         if (!window.__TRAY_PRESENT_REQUESTED__) return;
         window.__TRAY_PRESENT_REQUESTED__ = false;
+        cancelOpening();
+        const token = opening;
+        const fromBottom = !!window.__TRAY_OPEN_FROM_BOTTOM__;
         applyLabels();
         await sendMenuSize();
-        document.querySelector('.menu').getBoundingClientRect();
-        document.documentElement.classList.remove('window-initializing');
-        await safeInvoke('present_tray_menu');
+        if (token !== opening) return;
+        let reduced = reducedMotion.matches;
+        warming = true;
+        document.documentElement.classList.add('menu-preloading');
+        try {
+            await document.fonts.ready;
+            await drawOpening(reduced ? 1 : 0, reduced ? 1 : 0, fromBottom);
+            if (token !== opening) return;
+            document.documentElement.classList.remove('window-initializing');
+            await invoke('present_tray_menu', { preload: true });
+            if (token !== opening) return;
+            document.documentElement.classList.remove('menu-preloading');
+            await waitForPaint();
+            if (token !== opening) return;
+            if (reduced !== reducedMotion.matches) {
+                reduced = reducedMotion.matches;
+                await drawOpening(reduced ? 1 : 0, reduced ? 1 : 0, fromBottom);
+                await waitForPaint();
+                if (token !== opening) return;
+            }
+            const visible = await invoke('present_tray_menu', { preload: false });
+            if (token !== opening) return;
+            warming = false;
+            if (visible && !reduced) animateOpening(token, fromBottom);
+        } catch (error) {
+            console.error('Could not present menu:', error);
+            await safeHide();
+        }
     };
     await window.__presentTrayMenu();
 

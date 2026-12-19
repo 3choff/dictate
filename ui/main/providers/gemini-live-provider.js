@@ -31,7 +31,7 @@ export class GeminiLiveProvider extends BaseProvider {
         // Start backend streaming session with PCM16 encoding
         this.sessionId = await this.invoke('start_streaming_transcription', {
             provider: this.getName(),
-            apiKey: this.apiKey,
+
             language: streamLanguage,
             smartFormat: this.smartFormat,
             smartTranscription: this.smartTranscription,

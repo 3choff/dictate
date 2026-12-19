@@ -491,7 +491,7 @@ pub fn apply_window_material(
     let host = unsafe { &*(pointer as *const NSView) };
     let effect = window_material_view(host).ok_or("Missing window material")?;
     host.setWantsLayer(true);
-    if matches!(window.label(), "main" | "transcript_overlay" | "error_overlay") {
+    if matches!(window.label(), "main" | "transcript_overlay" | "error_overlay" | "tray_menu" | "settings") {
         update_panel_material_bounds(host, &effect, host.bounds(), radius);
     } else {
         host.layer().ok_or("Missing material clip layer")?.setMasksToBounds(true);

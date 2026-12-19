@@ -31,7 +31,6 @@ impl Default for StreamingState {
 pub async fn start_streaming_transcription(
     app: AppHandle,
     provider: String,
-    api_key: String,
     language: String,
     smart_format: bool,
     insertion_mode: String,
@@ -40,6 +39,8 @@ pub async fn start_streaming_transcription(
     smart_transcription: Option<bool>,
     push_to_talk: Option<bool>,
 ) -> Result<String, String> {
+    super::settings::migrate_settings(&app)?;
+    let api_key = services::credentials::required(&provider)?;
     let composition_owner = services::text_insertion::composition_owner(&app, &insertion_mode).await?;
     // Get or create streaming state
     let state = app.state::<StreamingState>();
@@ -102,7 +103,7 @@ pub async fn start_streaming_transcription(
                     }
                     
                     // Apply word correction if custom words are configured
-                    let corrected_transcript = if let Ok(settings) = crate::commands::settings::get_settings(app_clone.clone()).await {
+                    let corrected_transcript = if let Ok(settings) = crate::commands::settings::get_settings_sync(&app_clone) {
                         if settings.word_correction_enabled {
                             apply_word_correction_sync(&transcript, &settings.custom_words, settings.word_correction_threshold)
                         } else {
@@ -233,7 +234,7 @@ pub async fn start_streaming_transcription(
                     
                     // Apply word correction if custom words are configured
                     // Apply word correction if custom words are configured
-                    let corrected_transcript = if let Ok(settings) = crate::commands::settings::get_settings(app_clone.clone()).await {
+                    let corrected_transcript = if let Ok(settings) = crate::commands::settings::get_settings_sync(&app_clone) {
                         if settings.word_correction_enabled {
                             apply_word_correction_sync(&formatted_transcript, &settings.custom_words, settings.word_correction_threshold)
                         } else {
@@ -647,7 +648,7 @@ pub async fn start_streaming_transcription(
                     };
                     
                     // Apply word correction if custom words are configured
-                    let corrected_transcript = if let Ok(settings) = crate::commands::settings::get_settings(app_clone.clone()).await {
+                    let corrected_transcript = if let Ok(settings) = crate::commands::settings::get_settings_sync(&app_clone) {
                         if settings.word_correction_enabled {
                             apply_word_correction_sync(&formatted_transcript, &settings.custom_words, settings.word_correction_threshold)
                         } else {
@@ -868,7 +869,7 @@ pub async fn start_streaming_transcription(
                     }
                     
                     // Apply word correction if custom words are configured
-                    let corrected_transcript = if let Ok(settings) = crate::commands::settings::get_settings(app_clone.clone()).await {
+                    let corrected_transcript = if let Ok(settings) = crate::commands::settings::get_settings_sync(&app_clone) {
                         if settings.word_correction_enabled {
                             apply_word_correction_sync(&transcript, &settings.custom_words, settings.word_correction_threshold)
                         } else {
@@ -1145,7 +1146,7 @@ async fn flush_voxtral_text(
 
 /// Apply word correction using app settings (async helper for Voxtral buffer)
 async fn apply_word_correction_if_needed(text: &str, app: &AppHandle) -> String {
-    if let Ok(settings) = crate::commands::settings::get_settings(app.clone()).await {
+    if let Ok(settings) = crate::commands::settings::get_settings_sync(&app) {
         if settings.word_correction_enabled {
             apply_word_correction_sync(text, &settings.custom_words, settings.word_correction_threshold)
         } else {

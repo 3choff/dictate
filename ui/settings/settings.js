@@ -1,3 +1,4 @@
+import { createSettingsOpening } from './opening.js';
 import { Sidebar } from './components/sidebar.js';
 import { TranscriptionSection } from './sections/transcription.js';
 import { RewriteSection } from './sections/rewrite.js';
@@ -9,6 +10,7 @@ import { i18n } from '../shared/i18n.js';
 
 const { invoke } = window.__TAURI__?.core || {};
 const { getCurrentWindow } = window.__TAURI__?.window || {};
+const settingsOpening = createSettingsOpening(invoke);
 
 // Match the main window: drag headings and unused space, while controls keep
 // their normal pointer and editing behavior.
@@ -51,17 +53,24 @@ if (/Mac/i.test(navigator.platform)) {
 let isLoadingSettings = false;
 let isSavingSettings = false;
 let currentSection = 'general';
+let saveTimeout;
+let saveQueue = Promise.resolve(true);
+let backupBusy = false;
+let settingsLoadFailed = false;
+let promptDictionary = {};
 let sections = {}; // Will be initialized after i18n
 
 let settingsPresentationReady = false;
 let settingsSizeTimer;
+let settingsSizing = false;
 function scheduleSettingsSize() {
     clearTimeout(settingsSizeTimer);
     settingsSizeTimer = setTimeout(measureSettingsSize, 80);
 }
 
-function measureSettingsSize() {
+async function measureSettingsSize() {
     if (!settingsPresentationReady) return;
+    if (settingsSizing) { scheduleSettingsSize(); return; }
     const content = document.querySelector('.settings-content');
     const footer = document.querySelector('.settings-footer');
     const container = document.getElementById('content-container');
@@ -95,8 +104,18 @@ function measureSettingsSize() {
     const top = document.querySelector('.top-bar').getBoundingClientRect().height;
     const height = Math.ceil(top + tallest + parseFloat(padding.paddingTop) + parseFloat(padding.paddingBottom) + 4);
     document.documentElement.classList.remove('window-initializing');
-    invoke('update_settings_size', { width: Math.ceil(document.body.getBoundingClientRect().width), height })
-        .catch(error => console.error('Failed to size settings:', error));
+    settingsSizing = true;
+    try {
+        const needsPresentation = await invoke('update_settings_size', {
+            width: Math.ceil(document.body.getBoundingClientRect().width), height: height + 20,
+        });
+        if (needsPresentation) await settingsOpening.present();
+        else await settingsOpening.refresh();
+    } catch (error) {
+        console.error('Failed to size or present settings:', error);
+    } finally {
+        settingsSizing = false;
+    }
 }
 
 window.__measureSettingsSize = scheduleSettingsSize;
@@ -174,6 +193,12 @@ function initializeUI() {
     
     // Render all sections (initially hidden)
     const contentContainer = document.getElementById('content-container');
+    const errorBanner = document.createElement('p');
+    errorBanner.id = 'settings-save-error';
+    errorBanner.className = 'settings-error';
+    errorBanner.setAttribute('role', 'alert');
+    errorBanner.hidden = true;
+    contentContainer.append(errorBanner);
     Object.entries(sections).forEach(([id, section]) => {
         const sectionEl = section.render();
         sectionEl.style.display = id === currentSection ? 'block' : 'none';
@@ -194,7 +219,7 @@ function initializeUI() {
     });
     
     setupEventListeners();
-    setupApiKeySync();
+    setupBackupActions();
     updateFooterVisibility();
 }
 
@@ -218,30 +243,56 @@ function updateFooterVisibility() {
     footer.style.display = currentSection === 'about' ? 'none' : 'flex';
 }
 
-function setupApiKeySync() {
-    const sharedProviders = ['groq', 'gemini', 'mistral', 'sambanova', 'fireworks'];
-    
-    sharedProviders.forEach(provider => {
-        const transcriptionField = sections.transcription.apiKeyFields[provider];
-        const rewriteField = sections.rewrite.apiKeyFields[provider];
-        
-        if (transcriptionField && rewriteField) {
-            transcriptionField.onChange((value) => {
-                const rewriteInput = document.getElementById('rewrite' + provider.charAt(0).toUpperCase() + provider.slice(1) + 'ApiKey');
-                if (rewriteInput) rewriteInput.value = value;
-            });
-            rewriteField.onChange((value) => {
-                transcriptionField.setValue(value);
-            });
+function reportSettingsError(error) {
+    const target = document.getElementById('settings-operation-status');
+    if (target) target.textContent = String(error);
+    const banner = document.getElementById('settings-save-error');
+    if (banner) { banner.textContent = String(error); banner.hidden = false; }
+    console.error('[Settings]', error);
+}
+
+function setupBackupActions() {
+    document.addEventListener('credential-updated', refreshCredentials);
+    window.__TAURI__.event.listen('credentials-changed', refreshCredentials);
+    document.addEventListener('settings-backup-action', async event => {
+        if (backupBusy) return;
+        backupBusy = true;
+        clearTimeout(saveTimeout);
+        const content = document.getElementById('content-container');
+        try {
+            if (!await saveSettings()) throw new Error('Settings could not be saved. Please resolve the error before continuing.');
+            content.inert = true;
+            const result = await invoke(event.detail);
+            if (result === false || result === null) return;
+            document.getElementById('settings-operation-status').textContent = '';
+            if (event.detail !== 'export_settings') {
+                // Rebuild labels and dropdowns too, including a changed UI language.
+                window.location.reload();
+            }
+        } catch (error) {
+            reportSettingsError(error);
+        } finally {
+            content.inert = false;
+            backupBusy = false;
         }
     });
+}
+
+async function refreshCredentials() {
+    try {
+        const saved = await invoke('credential_status');
+        for (const section of [sections.transcription, sections.rewrite]) {
+            for (const [provider, field] of Object.entries(section.apiKeyFields)) {
+                field.setSaved(Boolean(saved[provider]), false);
+            }
+        }
+    } catch (error) { reportSettingsError(error); }
 }
 
 function setupEventListeners() {
     const closeBtn = document.getElementById('close-settings-btn');
     closeBtn.addEventListener('click', async () => {
-        await saveSettings();
-        getCurrentWindow().close();
+        if (await saveSettings()) getCurrentWindow().close();
     });
     
     const openExternal = (url, errorMessage) => {
@@ -291,13 +342,13 @@ function setupEventListeners() {
     if (aboutHelpButton) aboutHelpButton.addEventListener('click', openHelp);
     
     // Auto-save
-    let saveTimeout;
     const debouncedSave = () => {
         clearTimeout(saveTimeout);
         saveTimeout = setTimeout(() => saveSettings(), 500);
     };
     
     document.addEventListener('change', (e) => {
+        if (backupBusy || e.target.closest('.credential-field')) return;
         if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') {
             // Compact mode toggle is handled separately by its own command
             if (e.target.id === 'compact-mode-enabled') return;
@@ -305,6 +356,7 @@ function setupEventListeners() {
         }
     });
     document.addEventListener('input', (e) => {
+        if (backupBusy || e.target.closest('.credential-field')) return;
         if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') {
             debouncedSave();
         }
@@ -325,7 +377,10 @@ async function loadSettings(loadedSettings) {
             });
         }
         
+        promptDictionary = settings.prompts || {};
+        settingsLoadFailed = false;
         const normalizedSettings = {
+            credentials: settings.credentials || {},
             provider: settings.api_service || 'groq',
             language: settings.transcription_language || 'multilingual',
             appLanguage: settings.app_language || 'en',
@@ -345,16 +400,6 @@ async function loadSettings(loadedSettings) {
             autostartEnabled: settings.autostart_enabled || false,
             compactMode: settings.compact_mode || false,
             visualizationStyle: settings.visualization_style || 'bars',
-            groqApiKey: settings.groq_api_key || '',
-            deepgramApiKey: settings.deepgram_api_key || '',
-            cartesiaApiKey: settings.cartesia_api_key || '',
-            geminiApiKey: settings.gemini_api_key || '',
-            mistralApiKey: settings.mistral_api_key || '',
-            sambanovaApiKey: settings.sambanova_api_key || '',
-            fireworksApiKey: settings.fireworks_api_key || '',
-            elevenlabsApiKey: settings.elevenlabs_api_key || '',
-            inceptionApiKey: settings.inception_api_key || '',
-            crisperwhisperApiKey: settings.crisperwhisper_api_key || '',
             keyboardShortcuts: {
                 toggleRecording: settings.keyboard_shortcuts?.toggle_recording || 'Ctrl+Shift+D',
                 rewrite: settings.keyboard_shortcuts?.rewrite || 'Ctrl+Shift+R',
@@ -384,19 +429,27 @@ async function loadSettings(loadedSettings) {
         console.log('[Settings] Loaded settings:', {
             provider: normalizedSettings.provider,
             rewriteProvider: normalizedSettings.rewriteProvider,
-            hasGroqKey: !!normalizedSettings.groqApiKey,
-            hasGeminiKey: !!normalizedSettings.geminiApiKey
+            hasGroqKey: !!normalizedSettings.credentials.groq,
+            hasGeminiKey: !!normalizedSettings.credentials.gemini
         });
     } catch (error) {
-        console.error('[Settings] Failed to load:', error);
+        settingsLoadFailed = true;
+        reportSettingsError(error);
     } finally {
         isLoadingSettings = false;
     }
 }
 
 // Save settings to backend
-async function saveSettings() {
-    if (isSavingSettings || isLoadingSettings || !sections.ui) return;
+function saveSettings() {
+    clearTimeout(saveTimeout);
+    saveQueue = saveQueue.then(persistSettings, persistSettings);
+    return saveQueue;
+}
+
+async function persistSettings() {
+    if (settingsLoadFailed) return false;
+    if (isLoadingSettings || !sections.ui) return true;
     
     isSavingSettings = true;
     try {
@@ -407,6 +460,7 @@ async function saveSettings() {
         const uiValues = sections.ui.getValues();
         
         const settings = {
+            prompts: promptDictionary,
             api_service: transcriptionValues.provider,
             transcription_language: transcriptionValues.language,
             app_language: uiValues.appLanguage,
@@ -425,16 +479,6 @@ async function saveSettings() {
             close_to_tray: uiValues.closeToTray,
             show_transcript_overlay: uiValues.showTranscriptOverlay ?? true,
             autostart_enabled: uiValues.autostartEnabled,
-            groq_api_key: transcriptionValues.groqApiKey || rewriteValues.groqApiKey || '',
-            deepgram_api_key: transcriptionValues.deepgramApiKey || '',
-            cartesia_api_key: transcriptionValues.cartesiaApiKey || '',
-            gemini_api_key: transcriptionValues.geminiApiKey || rewriteValues.geminiApiKey || '',
-            mistral_api_key: transcriptionValues.mistralApiKey || rewriteValues.mistralApiKey || '',
-            sambanova_api_key: transcriptionValues.sambanovaApiKey || rewriteValues.sambanovaApiKey || '',
-            fireworks_api_key: transcriptionValues.fireworksApiKey || rewriteValues.fireworksApiKey || '',
-            elevenlabs_api_key: transcriptionValues.elevenlabsApiKey || '',
-            inception_api_key: rewriteValues.inceptionApiKey || '',
-            crisperwhisper_api_key: transcriptionValues.crisperwhisperApiKey || '',
             keyboard_shortcuts: {
                 toggle_recording: shortcutValues.keyboardShortcuts.toggleRecording,
                 rewrite: shortcutValues.keyboardShortcuts.rewrite,
@@ -450,19 +494,21 @@ async function saveSettings() {
         
         await invoke('save_settings', { settings });
         await invoke('reregister_shortcuts');
+        const banner = document.getElementById('settings-save-error');
+        if (banner) banner.hidden = true;
         
         console.log('[Settings] Saved:', {
             provider: settings.api_service,
             rewriteProvider: settings.rewrite_provider,
             closeToTray: settings.close_to_tray,
-            hasGroqKey: !!settings.groq_api_key,
-            hasGeminiKey: !!settings.gemini_api_key
         });
     } catch (error) {
-        console.error('[Settings] Failed to save:', error);
+        reportSettingsError(error);
+        return false;
     } finally {
         isSavingSettings = false;
     }
+    return true;
 }
 
 // ... checkForUpdates, cmpSemver, createCustomSelect ...
@@ -682,8 +728,28 @@ function initializeCustomSelects() {
 
 // Initialize on page load
 document.addEventListener('DOMContentLoaded', async () => {
-    const settings = await invoke('get_settings');
-    
+    let settings;
+    try {
+        settings = await invoke('get_settings');
+    } catch (error) {
+        // Keep migration failures visible and retryable without saving defaults.
+        const content = document.getElementById('content-container');
+        const message = document.createElement('p');
+        message.textContent = String(error);
+        message.setAttribute('role', 'alert');
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.className = 'settings-action-button';
+        retry.textContent = 'Retry secure storage';
+        retry.addEventListener('click', () => window.location.reload());
+        content.replaceChildren(message, retry);
+        document.getElementById('close-settings-btn').addEventListener('click', () => getCurrentWindow().close());
+        document.documentElement.classList.remove('window-initializing');
+        settingsPresentationReady = true;
+        scheduleSettingsSize();
+        return;
+    }
+
     // Initialize i18n
     await i18n.init(settings.app_language);
     

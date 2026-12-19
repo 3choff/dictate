@@ -24,7 +24,8 @@ fn set_fn_recording_state(active: bool) {
     let _ = active;
 }
 
-pub fn register_shortcuts(app: &AppHandle) {
+pub fn register_shortcuts(app: &AppHandle) -> Result<(), String> {
+    let mut failures = Vec::new();
     // Load settings to get custom shortcuts
     let settings = match commands::settings::get_settings_sync(app) {
         Ok(s) => s,
@@ -64,6 +65,7 @@ pub fn register_shortcuts(app: &AppHandle) {
             }
         }) {
             eprintln!("[HOTKEY] Failed to register {}: {}", shortcuts.toggle_recording, e);
+            failures.push(shortcuts.toggle_recording.clone());
         }
     }
 
@@ -79,6 +81,7 @@ pub fn register_shortcuts(app: &AppHandle) {
             }
         }) {
             eprintln!("[HOTKEY] Failed to register {}: {}", shortcuts.toggle_debug, e);
+            failures.push(shortcuts.toggle_debug.clone());
         }
     }
 
@@ -90,6 +93,7 @@ pub fn register_shortcuts(app: &AppHandle) {
             }
         }) {
             eprintln!("[HOTKEY] Failed to register {}: {}", shortcuts.toggle_view, e);
+            failures.push(shortcuts.toggle_view.clone());
         }
     }
 
@@ -109,6 +113,7 @@ pub fn register_shortcuts(app: &AppHandle) {
             }
         }) {
             eprintln!("[HOTKEY] Failed to register {}: {}", shortcuts.rewrite, e);
+            failures.push(shortcuts.rewrite.clone());
         }
     }
 
@@ -120,6 +125,7 @@ pub fn register_shortcuts(app: &AppHandle) {
             }
         }) {
             eprintln!("[HOTKEY] Failed to register {}: {}", shortcuts.toggle_settings, e);
+            failures.push(shortcuts.toggle_settings.clone());
         }
     }
 
@@ -134,7 +140,11 @@ pub fn register_shortcuts(app: &AppHandle) {
             }
         }) {
             eprintln!("[HOTKEY] Failed to register {}: {}", shortcuts.close_app, e);
+            failures.push(shortcuts.close_app.clone());
         }
+    }
+    if failures.is_empty() { Ok(()) } else {
+        Err(format!("Could not register these shortcuts: {}. They may be used by another app.", failures.join(", ")))
     }
 }
 
@@ -318,9 +328,11 @@ fn show_app_menu(app: &AppHandle, position: tauri::PhysicalPosition<f64>) -> boo
     let _ = tray_menu_wnd.set_position(tauri::Position::Physical(
         tauri::PhysicalPosition { x: x as i32, y: y as i32 },
     ));
-    let _ = tray_menu_wnd.eval(
-        "window.__TRAY_PRESENT_REQUESTED__ = true; window.__presentTrayMenu?.();"
-    );
+    let from_bottom = anchor_y > y + menu_h_px / 2.0;
+    let _ = tray_menu_wnd.eval(&format!(
+        "window.__TRAY_OPEN_FROM_BOTTOM__ = {}; window.__TRAY_PRESENT_REQUESTED__ = true; window.__presentTrayMenu?.();",
+        from_bottom
+    ));
 
     true
 }
@@ -409,9 +421,11 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(commands::settings::FrontendReadyState::default())
         .manage(commands::settings::OverlayCaretState::default())
         .manage(StreamingState::default())
+        .manage(commands::backup::ConfigurationActivity::default())
         .manage(commands::settings::ReleaseState::default())
         .manage(QuitState(AtomicBool::new(false)))
         .manage(commands::settings::TrayMenuAnchorState(Mutex::new(None)))
@@ -453,7 +467,9 @@ pub fn run() {
                     }
                 });
             }
-            register_shortcuts(app.handle());
+            if let Err(error) = register_shortcuts(app.handle()) {
+                eprintln!("[HOTKEY] {}", error);
+            }
 
             // Pre-create tray menu window (hidden) so it's ready for first right-click
             let tray_menu_builder = tauri::WebviewWindowBuilder::new(
@@ -577,7 +593,7 @@ pub fn run() {
                 
                 tauri::async_runtime::spawn(async move {
                     let mut start_hidden = false;
-                    if let Ok(settings) = commands::settings::get_settings(app_handle).await {
+                    if let Ok(settings) = commands::settings::get_settings_sync(&app_handle) {
                         start_hidden = settings.start_hidden;
                         // Restore compact mode
                         if settings.compact_mode {
@@ -687,6 +703,13 @@ pub fn run() {
             commands::copy_selected_or_all_text,
             commands::rewrite_text,
             commands::get_settings,
+            commands::save_api_key,
+            commands::delete_api_key,
+            commands::credential_status,
+            commands::set_configuration_activity,
+            commands::export_settings,
+            commands::import_settings,
+            commands::reset_settings,
             commands::save_settings,
             commands::reregister_shortcuts,
             set_fn_recording_state,
@@ -704,6 +727,7 @@ pub fn run() {
             commands::get_app_version,
             commands::get_latest_release_tag,
             commands::update_settings_size,
+            commands::present_settings_window,
             commands::update_main_material_bounds,
             commands::update_main_cursor,
             commands::update_tray_menu_size,

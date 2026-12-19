@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <script>
-        document.documentElement.classList.add('window-initializing');
+        document.documentElement.classList.add('window-initializing', 'menu-preloading');
         if (/Mac/i.test(navigator.platform)) document.documentElement.classList.add('macos-vibrancy');
     </script>
     <style>html.window-initializing *, html.window-initializing *::before, html.window-initializing *::after { transition: none !important; }</style>
@@ -13,11 +13,14 @@
 </head>
 <body>
     <div class="menu" role="menu" aria-label="Tray menu">
+        <div class="menu-surface" aria-hidden="true"></div>
+        <div class="menu-content">
         <button class="menu-item" id="tray-action-toggle" type="button" role="menuitem">Show</button>
         <button class="menu-item" id="tray-action-view" type="button" role="menuitem">Compact</button>
         <button class="menu-item" id="tray-action-settings" type="button" role="menuitem">Settings</button>
         <div class="menu-separator" role="separator"></div>
         <button class="menu-item danger" id="tray-action-quit" type="button" role="menuitem">Quit</button>
+        </div>
     </div>
 
     <script type="module" src="./tray-menu.js"></script>

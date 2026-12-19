@@ -28,7 +28,7 @@ export class CartesiaProvider extends BaseProvider {
         // Start backend streaming session
         this.sessionId = await this.invoke('start_streaming_transcription', {
             provider: 'cartesia',
-            apiKey: this.apiKey,
+
             language: streamLanguage,
             smartFormat: this.smartFormat,
             insertionMode: this.insertionMode,

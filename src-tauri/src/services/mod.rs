@@ -17,3 +17,5 @@ pub mod text_insertion;
 
 #[cfg(target_os = "macos")]
 pub mod fn_shortcut;
+
+pub mod credentials;
