@@ -55,6 +55,15 @@
         }
     },
     "transcription": {
+        "dictionaryTooltip": "使用自定义词语和替换规则改善转写。",
+        "useDictionary": "使用词典",
+        "dictionary": "词典",
+        "dictionaryHelp": "Gemini 使用这些词作为词汇提示。其他模型使用模糊纠正。明确替换随后应用于所有模型。",
+        "replacements": "明确替换",
+        "replaceFrom": "识别为",
+        "replaceWith": "替换为",
+        "removeReplacement": "删除替换",
+
         "title": "转录",
         "language": "语言",
         "model": "模型",

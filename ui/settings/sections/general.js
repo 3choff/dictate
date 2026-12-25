@@ -1,6 +1,5 @@
 import { SelectField } from '../components/select-field.js';
 import { ToggleSwitch } from '../components/toggle-switch.js';
-import { createSettingsBackup } from '../components/settings-backup.js';
 import { Tooltip } from '../../shared/tooltip.js';
 import { i18n } from '../../shared/i18n.js';
 
@@ -8,7 +7,8 @@ import { i18n } from '../../shared/i18n.js';
  * Customize settings section
  */
 export class GeneralSection {
-    constructor() {
+    constructor(behaviorSettings) {
+        this.behaviorSettings = behaviorSettings;
         this.insertionModeField = new SelectField('insertion-mode', i18n.t('general.insertionMode'), [
             { value: 'typing', label: i18n.t('general.typing') },
             { value: 'clipboard', label: i18n.t('general.clipboard') },
@@ -34,6 +34,8 @@ export class GeneralSection {
         title.className = 'section-title';
         section.appendChild(title);
         
+        section.appendChild(this.behaviorSettings.renderBehavior());
+
         // Input group
         const inputGroup = document.createElement('div');
         inputGroup.className = 'settings-group';
@@ -124,7 +126,6 @@ export class GeneralSection {
         `;
         section.appendChild(pttWarning);
         
-        section.appendChild(createSettingsBackup());
         return section;
     }
 

@@ -19,6 +19,7 @@ export class CustomWordsList {
         // Label
         const labelEl = document.createElement('label');
         labelEl.className = 'custom-words-label';
+        labelEl.htmlFor = this.id;
         labelEl.textContent = this.label;
         container.appendChild(labelEl);
 
@@ -28,7 +29,7 @@ export class CustomWordsList {
 
         // Gradient border wrapper for input
         const wrapper = document.createElement('div');
-        wrapper.className = 'focus-gradient-border';
+        wrapper.className = 'focus-gradient-border custom-word-entry';
 
         const input = document.createElement('input');
         input.type = 'text';
@@ -42,9 +43,11 @@ export class CustomWordsList {
         const addButton = document.createElement('button');
         addButton.type = 'button';
         addButton.className = 'custom-words-add-btn';
-        addButton.textContent = i18n.t('transcription.addButton');
-        addButton.addEventListener('click', () => this.addWord());
-        inputRow.appendChild(addButton);
+        addButton.setAttribute('aria-label', i18n.t('transcription.addButton'));
+        addButton.title = i18n.t('transcription.addButton');
+        addButton.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+        addButton.addEventListener('click', () => { this.addWord(); input.focus(); });
+        wrapper.appendChild(addButton);
 
         container.appendChild(inputRow);
 
@@ -73,6 +76,7 @@ export class CustomWordsList {
             this.words.push(word);
             this.renderWordsList();
             input.value = '';
+            input.dispatchEvent(new Event('change', { bubbles: true }));
             
             if (this.onChangeCallback) {
                 this.onChangeCallback(this.words);
@@ -82,6 +86,7 @@ export class CustomWordsList {
 
     removeWord(word) {
         this.words = this.words.filter(w => w !== word);
+        document.getElementById(this.id)?.dispatchEvent(new Event('change', { bubbles: true }));
         this.renderWordsList();
         
         if (this.onChangeCallback) {
@@ -104,22 +109,27 @@ export class CustomWordsList {
         }
 
         this.words.forEach(word => {
+            const border = document.createElement('div');
+            border.className = 'focus-gradient-border dictionary-chip-border';
             const wordTag = document.createElement('div');
             wordTag.className = 'custom-words-tag';
 
             const wordText = document.createElement('span');
             wordText.className = 'custom-words-tag-text';
             wordText.textContent = word;
+            wordText.title = word;
             wordTag.appendChild(wordText);
 
             const removeBtn = document.createElement('button');
             removeBtn.type = 'button';
             removeBtn.className = 'custom-words-remove-btn';
             removeBtn.innerHTML = '×';
+            removeBtn.setAttribute('aria-label', `${i18n.t('transcription.removeReplacement')}: ${word}`);
             removeBtn.addEventListener('click', () => this.removeWord(word));
             wordTag.appendChild(removeBtn);
 
-            listEl.appendChild(wordTag);
+            border.appendChild(wordTag);
+            listEl.appendChild(border);
         });
     }
 

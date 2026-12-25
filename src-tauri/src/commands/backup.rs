@@ -61,6 +61,11 @@ pub fn validate(settings: &Settings) -> Result<(), String> {
         settings.custom_rewrite_prompt.len() > 100000 || settings.prompts.values().any(|prompt| prompt.len() > 100000) {
         return Err("Custom words or prompts exceed the supported size.".into());
     }
+    if settings.dictionary_replacements.len() > 1000 || settings.dictionary_replacements.iter().any(|r|
+        r.wrong.trim().is_empty() || r.right.trim().is_empty() || r.wrong.len() > 1000 || r.right.len() > 1000 ||
+        r.wrong.chars().any(char::is_control) || r.right.chars().any(char::is_control)) {
+        return Err("Dictionary replacements must contain nonempty terms of at most 1000 bytes.".into());
+    }
     let shortcuts = &settings.keyboard_shortcuts;
     let values = [&shortcuts.toggle_recording, &shortcuts.toggle_debug, &shortcuts.toggle_view,
         &shortcuts.rewrite, &shortcuts.toggle_settings, &shortcuts.close_app];
@@ -93,7 +98,7 @@ pub fn parse_backup(bytes: &[u8], platform: &str) -> Result<(Settings, Vec<Strin
     }
     // A versioned export contains every preference. Missing fields are likely
     // a damaged file, rather than a request to silently reset preferences.
-    if known.as_object().unwrap().keys().any(|name| value.get(name).is_none()) {
+    if known.as_object().unwrap().keys().any(|name| name != "dictionary_replacements" && value.get(name).is_none()) {
         return Err("The settings backup is incomplete.".into());
     }
     let mut settings: Settings = serde_json::from_value(value.clone()).map_err(|_| "A setting has an invalid type or value.")?;
@@ -293,5 +298,23 @@ mod tests {
         assert_ne!(restored.keyboard_shortcuts.toggle_recording, "Fn");
         assert!(restored.main_window_position.is_none());
         assert!(!notes.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod dictionary_backup_tests {
+    use super::*;
+    #[test]
+    fn old_backups_default_to_no_replacements_and_new_rules_round_trip() {
+        let mut settings = Settings::default();
+        let mut value = preferences(&settings);
+        value.as_object_mut().unwrap().remove("dictionary_replacements");
+        let old = serde_json::json!({ "format": FORMAT, "version": 1, "platform": std::env::consts::OS, "settings": value });
+        assert!(parse_backup(&serde_json::to_vec(&old).unwrap(), std::env::consts::OS).unwrap().0.dictionary_replacements.is_empty());
+        settings.dictionary_replacements = vec![crate::services::dictionary::Replacement { wrong: "handee".into(), right: "Handy".into() }];
+        let new = serde_json::json!({ "format": FORMAT, "version": 1, "platform": std::env::consts::OS, "settings": preferences(&settings) });
+        assert_eq!(parse_backup(&serde_json::to_vec(&new).unwrap(), std::env::consts::OS).unwrap().0.dictionary_replacements, settings.dictionary_replacements);
+        settings.dictionary_replacements[0].wrong.clear();
+        assert!(validate(&settings).is_err());
     }
 }

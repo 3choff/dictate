@@ -103,6 +103,8 @@ pub struct Settings {
     pub autostart_enabled: bool,
     #[serde(default)]
     pub custom_words: Vec<String>,
+    #[serde(default)]
+    pub dictionary_replacements: Vec<crate::services::dictionary::Replacement>,
     #[serde(default = "default_word_correction_threshold")]
     pub word_correction_threshold: f64,
     #[serde(default = "default_word_correction_enabled")]
@@ -324,6 +326,7 @@ impl Default for Settings {
             start_hidden: default_start_hidden(),
             autostart_enabled: default_autostart_enabled(),
             custom_words: Vec::new(),
+            dictionary_replacements: Vec::new(),
             word_correction_threshold: default_word_correction_threshold(),
             word_correction_enabled: default_word_correction_enabled(),
             custom_rewrite_prompt: String::new(),

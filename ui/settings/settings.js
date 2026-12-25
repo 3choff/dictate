@@ -1,16 +1,68 @@
 import { createSettingsOpening } from './opening.js';
 import { Sidebar } from './components/sidebar.js';
+import { DictionarySection } from './sections/dictionary.js';
 import { TranscriptionSection } from './sections/transcription.js';
 import { RewriteSection } from './sections/rewrite.js';
 import { GeneralSection } from './sections/general.js';
 import { ShortcutsSection } from './sections/shortcuts.js';
 import { UISection } from './sections/ui.js';
+import { BackupSection } from './sections/backup.js';
 import { AboutSection } from './sections/about.js';
 import { i18n } from '../shared/i18n.js';
 
 const { invoke } = window.__TAURI__?.core || {};
 const { getCurrentWindow } = window.__TAURI__?.window || {};
 const settingsOpening = createSettingsOpening(invoke);
+
+// Decorate content actions, including dynamically added dictionary controls.
+// Existing shimmer wrappers already cover About/Donate and input accessories.
+const settingsActions = document.querySelector('.settings-content');
+const pacedShimmerFields = new WeakSet();
+function syncFieldShimmerPace(field) {
+    const wrapper = field.closest('.focus-gradient-border');
+    const { width, height } = field.getBoundingClientRect();
+    if (!wrapper || width <= 0 || height <= 0) return;
+    const sizeAdjustedDuration = Math.max(0.6, 0.6 * (width + height) / 135);
+    const duration = 0.6 + (sizeAdjustedDuration - 0.6) * 0.35;
+    wrapper.style.setProperty('--shimmer-duration', `${duration.toFixed(3)}s`);
+}
+const fieldShimmerObserver = window.ResizeObserver
+    ? new ResizeObserver(entries => entries.forEach(entry => syncFieldShimmerPace(entry.target))) : null;
+function registerFieldShimmer(field) {
+    if (pacedShimmerFields.has(field)) return;
+    pacedShimmerFields.add(field);
+    fieldShimmerObserver?.observe(field);
+    syncFieldShimmerPace(field);
+}
+
+function applyActionShimmers() {
+    settingsActions?.querySelectorAll('button').forEach(button => {
+        if (button.closest('.focus-gradient-border')) return;
+        const wrapper = document.createElement('span');
+        wrapper.className = 'focus-gradient-border settings-button-shimmer';
+        const radius = getComputedStyle(button).borderTopLeftRadius;
+        if (radius.includes('%')) wrapper.style.borderRadius = radius;
+        else wrapper.style.setProperty('--shimmer-inner-radius', radius);
+        button.before(wrapper);
+        wrapper.appendChild(button);
+    });
+    settingsActions?.querySelectorAll('input:not([type="checkbox"]):not([type="radio"]), textarea, .custom-select-trigger')
+        .forEach(field => {
+            if (field.matches('input, textarea')) {
+                field.spellcheck = false;
+                field.setAttribute('autocorrect', 'off');
+                field.setAttribute('autocapitalize', 'off');
+                field.setAttribute('autocomplete', 'off');
+                field.setAttribute('writingsuggestions', 'false');
+            }
+            registerFieldShimmer(field);
+        });
+}
+if (settingsActions) {
+    new MutationObserver(applyActionShimmers).observe(settingsActions, { childList: true, subtree: true });
+    applyActionShimmers();
+}
+
 
 // Match the main window: drag headings and unused space, while controls keep
 // their normal pointer and editing behavior.
@@ -136,16 +188,19 @@ function getSidebarItems() {
     {
         id: 'transcription',
         label: i18n.t('sidebar.transcription'),
-        icon: `<svg class="sidebar-icon" width="24" height="24" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M9.94073 1.34948C10.7047 0.902375 11.6503 0.90248 12.4143 1.34948C12.706 1.52022 12.9687 1.79124 13.3104 2.1329C13.652 2.47454 13.9231 2.73727 14.0938 3.029C14.5408 3.79301 14.5409 4.73862 14.0938 5.50257C13.9231 5.79422 13.652 6.0571 13.3104 6.39867L6.65929 13.0498C6.28065 13.4284 6.00692 13.7108 5.6654 13.9097C5.32388 14.1085 4.94312 14.2074 4.42702 14.3498L3.24391 14.6762C2.77524 14.8054 2.34535 14.9263 2.00128 14.9685C1.65193 15.0112 1.17961 15.0014 0.810733 14.6326C0.44189 14.2637 0.432076 13.7914 0.474829 13.442C0.517004 13.098 0.63787 12.668 0.767151 12.1994L1.09349 11.0163C1.23585 10.5002 1.33478 10.1194 1.53356 9.77791C1.73246 9.43639 2.01487 9.16266 2.39352 8.78402L9.04463 2.1329C9.38622 1.79132 9.64908 1.52023 9.94073 1.34948ZM15.5427 14.8399H7.5522L8.96704 13.425H15.5427V14.8399ZM3.39379 9.78429C2.96497 10.2131 2.84241 10.3437 2.75706 10.4901C2.6718 10.6366 2.61858 10.8079 2.4573 11.3926L2.13096 12.5757C2.0018 13.0439 1.92191 13.3419 1.8886 13.5536C2.10038 13.5204 2.39869 13.4417 2.86761 13.3123L4.05072 12.986C4.63541 12.8247 4.80666 12.7715 4.9532 12.6862C5.09965 12.6009 5.23019 12.4783 5.65902 12.0495L10.721 6.9865L8.45574 4.72128L3.39379 9.78429ZM11.7 2.57085C11.3774 2.38205 10.9777 2.38205 10.6551 2.57085C10.5602 2.62653 10.4487 2.72937 10.0449 3.13317L9.45601 3.72101L11.7212 5.98623L12.3101 5.3984C12.7139 4.99464 12.8168 4.88314 12.8725 4.78825C13.0612 4.46567 13.0612 4.06592 12.8725 3.74333C12.8168 3.64834 12.7145 3.53758 12.3101 3.13317C11.9057 2.72869 11.795 2.62647 11.7 2.57085Z" fill="currentColor"></path>
-        </svg>`
+        icon: `<svg class="sidebar-icon" width="24" height="24" viewBox="0 0 20 20" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="M17.919 9.335c.367 0 .665.298.665.665v1.296a.665.665 0 0 1-1.33 0v-.631H15.25v5.337h.585l.135.014a.665.665 0 0 1 0 1.302l-.135.014h-2.5a.666.666 0 0 1 0-1.33h.585v-5.337h-2.003v.63a.665.665 0 0 1-1.33 0V10c0-.367.298-.665.665-.665zM5.419 2.668c.367 0 .665.298.665.665v10a.665.665 0 0 1-1.33 0v-10c0-.367.298-.665.665-.665M8.335 5.168c.367 0 .665.298.665.665v5a.665.665 0 0 1-1.33 0v-5c0-.367.298-.665.665-.665M2.502 6.835c.367 0 .665.298.665.665v1.666a.665.665 0 0 1-1.33 0V7.5c0-.367.298-.665.665-.665M11.252 3.501c.367 0 .665.298.665.665v2.917a.665.665 0 0 1-1.33 0V4.166c0-.367.298-.665.665-.665"></path></svg>`
+    },
+    {
+        id: 'dictionary',
+        label: i18n.t('transcription.dictionary'),
+        icon: `<svg class="sidebar-icon" width="24" height="24" viewBox="0 0 20 20" fill="currentColor" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M16.397 5.011a.17.17 0 0 0-.104-.157l-.058-.01c-2.304.074-3.673.477-5.57 1.503v10.025c.72-.373 1.404-.66 2.121-.87 1.043-.306 2.125-.439 3.454-.459l.058-.012a.17.17 0 0 0 .099-.155zM3.544 14.877c0 .095.077.165.156.166l.495.013c1.745.069 3.064.364 4.463.992-.604-.877-1.512-1.612-2.48-1.937v-.001a1.49 1.49 0 0 1-1.011-1.411v-7.71a10 10 0 0 0-.886-.114l-.554-.03a.173.173 0 0 0-.183.167zm14.182-.002c0 .756-.566 1.4-1.315 1.488l-.152.01c-1.248.02-2.205.143-3.1.405-.897.262-1.763.673-2.823 1.296a.67.67 0 0 1-.674 0c-1.948-1.146-3.343-1.605-5.533-1.689l-.448-.011a1.495 1.495 0 0 1-1.467-1.497V5.012c0-.858.718-1.525 1.557-1.497l.626.034c.282.023.525.055.77.093V2.51c0-1.06 1.122-1.864 2.143-1.353v-.001c1.476.74 2.755 2.174 3.224 3.759 1.825-.926 3.334-1.327 5.657-1.402l.159.004a1.497 1.497 0 0 1 1.376 1.494zM6.498 12.7c0 .073.046.13.105.15l.36.137c.89.373 1.718.999 2.372 1.764V5.582c-.247-1.204-1.199-2.425-2.377-3.106l-.242-.13c-.038-.02-.082-.021-.133.012a.18.18 0 0 0-.085.152z"></path></svg>`
     },
     {
         id: 'rewrite',
         label: i18n.t('sidebar.rewrite'),
         icon: `<svg class="sidebar-icon" width="24" height="24" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M16.3206 1.36075C16.2973 1.15542 16.1237 1.00021 15.9171 1C15.7104 0.999789 15.5365 1.15464 15.5128 1.35993C15.365 2.64161 14.6416 3.36501 13.3599 3.51284C13.1546 3.53652 12.9998 3.71044 13 3.91708C13.0002 4.12373 13.1554 4.29733 13.3608 4.32059C14.6243 4.4637 15.3978 5.18014 15.5118 6.4628C15.5304 6.67271 15.7064 6.83357 15.9171 6.83333C16.1279 6.8331 16.3035 6.67184 16.3217 6.46189C16.4311 5.19736 17.1974 4.43112 18.4619 4.32166C18.6718 4.30348 18.8331 4.12787 18.8333 3.91712C18.8336 3.70638 18.6727 3.5304 18.4628 3.51176C17.1801 3.39782 16.4637 2.62425 16.3206 1.36075Z" fill="currentColor"></path>
-            <path d="M9.50016 3C9.53056 7.05405 12.9459 10.4786 17 10.4999C12.9459 10.4999 9.53056 13.9459 9.50016 18C9.46975 13.9459 6.05405 10.4999 2 10.4999C6.05405 10.4999 9.46975 7.05405 9.50016 3Z" stroke="currentColor" stroke-width="1.33" stroke-linejoin="round"></path>
+            <path fill="currentColor" d="M12.03 4.113a3.612 3.612 0 0 1 5.108 5.108l-6.292 6.29c-.324.324-.56.561-.791.752l-.235.176q-.308.21-.65.36l-.229.093c-.181.066-.369.115-.586.16l-.764.134-2.394.4c-.142.024-.294.05-.423.06-.098.007-.232.01-.378-.026l-.149-.05a1.08 1.08 0 0 1-.521-.474l-.046-.093a1.1 1.1 0 0 1-.075-.527c.01-.129.035-.28.06-.422l.398-2.394c.1-.602.162-.987.295-1.35l.093-.23q.15-.342.36-.65l.176-.235c.19-.232.428-.467.751-.79zM6.68 11.345c-.35.35-.534.535-.66.688l-.11.147a2.7 2.7 0 0 0-.24.433l-.062.154c-.08.22-.124.462-.232 1.112l-.398 2.394-.001.001h.003l2.393-.399.717-.126a3 3 0 0 0 .394-.105l.154-.063q.228-.1.433-.24l.147-.11c.153-.126.339-.31.688-.66l4.988-4.988-3.227-3.226zm9.517-6.291a2.28 2.28 0 0 0-3.225 0l-.364.362 3.226 3.227.363-.364c.89-.89.89-2.334 0-3.225M4.583 1.783a.3.3 0 0 1 .294.241c.117.585.347 1.092.707 1.48.357.385.859.668 1.549.783a.3.3 0 0 1 0 .592c-.69.115-1.192.398-1.549.783-.315.34-.53.77-.657 1.265l-.05.215a.3.3 0 0 1-.588 0c-.117-.585-.347-1.092-.707-1.48-.357-.384-.859-.668-1.549-.783a.3.3 0 0 1 0-.592c.69-.115 1.192-.398 1.549-.783.36-.388.59-.895.707-1.48l.015-.05a.3.3 0 0 1 .279-.19"/>
+            <path fill="currentColor" d="M16.9 19.065H9.75l1.415-1.415H16.9a.7075.7075 0 0 1 0 1.415Z"/>
         </svg>`
     },
     {
@@ -159,28 +214,32 @@ function getSidebarItems() {
     },
     {
         id: 'ui',
-        label: i18n.t('sidebar.ui'),
+        label: i18n.t('interface.appearance'),
         icon: `<svg class="sidebar-icon" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><g id="SVGRepo_bgCarrier" stroke-width="0"></g><g id="SVGRepo_tracerCarrier" stroke-linecap="round" stroke-linejoin="round"></g><g id="SVGRepo_iconCarrier"> <path d="M3.77 15.56L7.23 19.02C9.66 21.45 10.49 21.41 12.89 19.02L18.46 13.45C20.4 11.51 20.89 10.22 18.46 7.78996L15 4.32996C12.41 1.73996 11.28 2.38996 9.34 4.32996L3.77 9.89996C1.38 12.3 1.18 12.97 3.77 15.56Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path> <path d="M19.2 16.79L18.54 17.88C17.61 19.43 18.33 20.7 20.14 20.7C21.95 20.7 22.67 19.43 21.74 17.88L21.08 16.79C20.56 15.93 19.71 15.93 19.2 16.79Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path> <path d="M2 12.2401C7.56 10.7301 13.42 10.6801 19 12.1101L19.5 12.2401" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path> </g></svg>`
+    },
+    {
+        id: 'backup',
+        label: 'Backup',
+        icon: `<svg class="sidebar-icon" width="24" height="24" viewBox="0 0 20 20" fill="currentColor" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M14 13.333a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5"></path><path fill-rule="evenodd" clip-rule="evenodd" d="M14.626 10.195c.353.05.668.247.87.54l.09.153.253.507.567-.034c.482-.028.94.217 1.18.635l.448.774.08.162c.132.33.12.702-.033 1.022l-.088.156-.312.473.312.473.088.156c.152.32.165.692.032 1.022l-.079.162-.447.774c-.211.366-.588.6-1.001.633l-.18.002-.567-.035-.252.507c-.189.378-.55.635-.961.694l-.179.012h-.895c-.483 0-.923-.274-1.139-.705l-.255-.508-.564.035a1.27 1.27 0 0 1-1.18-.635v-.001l-.447-.773a1.28 1.28 0 0 1 .039-1.34l.312-.473-.311-.474-.001.001a1.28 1.28 0 0 1-.04-1.34l.448-.774c.241-.417.696-.663 1.179-.635l.566.034.254-.507.09-.154a1.27 1.27 0 0 1 1.049-.551h.895zM13.13 12.36a.65.65 0 0 1-.62.358l-.979-.059-.431.748.54.82a.65.65 0 0 1 0 .714l-.54.819.431.748.979-.059.096.001a.65.65 0 0 1 .524.357l.438.877h.863l.437-.876.05-.083a.65.65 0 0 1 .571-.276l.98.059.431-.746-.54-.82a.65.65 0 0 1 0-.716l.54-.82-.431-.747-.98.059a.65.65 0 0 1-.62-.359l-.438-.875h-.863z"></path><path fill-rule="evenodd" clip-rule="evenodd" d="M10 1.835c1.666 0 3.204.24 4.349.65.569.203 1.078.46 1.456.78.375.316.694.76.694 1.318v3.75a.666.666 0 0 1-1.33 0V6.324c-.251.135-.528.254-.82.359-1.145.408-2.683.649-4.349.649s-3.203-.24-4.348-.65a6 6 0 0 1-.82-.358V10l.016.06a.5.5 0 0 0 .095.137c.112.123.305.267.6.415.516.26 1.254.483 2.15.628l.393.058.132.031a.666.666 0 0 1-.17 1.292l-.134-.004-.43-.062c-.987-.16-1.866-.416-2.538-.753q-.058-.03-.114-.063v3.678c0 .015.005.079.111.196.112.123.305.268.6.416.59.296 1.47.546 2.543.686a.666.666 0 0 1-.172 1.32c-1.162-.152-2.2-.432-2.968-.817-.383-.192-.728-.426-.986-.71-.262-.287-.458-.656-.458-1.091V4.583c0-.559.32-1.002.694-1.318.378-.32.887-.577 1.456-.78 1.145-.41 2.682-.65 4.348-.65m0 1.33c-1.555 0-2.934.226-3.9.571-.486.174-.833.365-1.045.544-.214.18-.223.286-.223.303 0 .016.008.121.223.303.212.179.559.371 1.045.545.966.345 2.345.57 3.9.57s2.935-.225 3.901-.57c.486-.174.833-.366 1.045-.545.215-.182.223-.287.223-.303s-.01-.122-.223-.303c-.212-.179-.559-.37-1.045-.544-.966-.345-2.346-.57-3.901-.571"></path></svg>`
     },
     {
         id: 'about',
         label: i18n.t('sidebar.about'),
-        icon: `<svg class="sidebar-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"></circle>
-            <line x1="12" y1="8" x2="12" y2="12" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></line>
-            <line x1="12" y1="16" x2="12.01" y2="16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></line>
-        </svg>`
+        icon: `<svg class="sidebar-icon" width="24" height="24" viewBox="0 0 16 16" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="M8 7.333c.368 0 .667.299.667.667v2.667a.667.667 0 0 1-1.334 0V8c0-.368.299-.667.667-.667M8 4.667A.767.767 0 1 1 8 6.2a.767.767 0 0 1 0-1.533"></path><path fill-rule="evenodd" d="M8 1.333a6.667 6.667 0 1 1 0 13.334A6.667 6.667 0 0 1 8 1.333m0 1.334a5.333 5.333 0 1 0 0 10.666A5.333 5.333 0 0 0 8 2.667" clip-rule="evenodd"></path></svg>`
     }
 ];
 }
 
 function createSections() {
+    const interfaceSection = new UISection();
     sections = {
-        general: new GeneralSection(),
+        general: new GeneralSection(interfaceSection),
         transcription: new TranscriptionSection(),
+        dictionary: new DictionarySection(),
         rewrite: new RewriteSection(),
         shortcuts: new ShortcutsSection(),
-        ui: new UISection(),
+        ui: interfaceSection,
+        backup: new BackupSection(),
         about: new AboutSection()
     };
 }
@@ -209,7 +268,7 @@ function initializeUI() {
     Object.entries(sections).forEach(([id, section]) => {
         if (section.initialize) {
             if (id === 'transcription') {
-                section.initialize(sections.general);
+                section.initialize(sections.general, sections.dictionary);
             } else if (id === 'ui') {
                 section.initialize(saveSettings); // Pass save function to UI
             } else {
@@ -280,10 +339,11 @@ function setupBackupActions() {
 
 async function refreshCredentials() {
     try {
-        const saved = await invoke('credential_status');
+        const keys = await invoke('get_saved_api_keys');
         for (const section of [sections.transcription, sections.rewrite]) {
             for (const [provider, field] of Object.entries(section.apiKeyFields)) {
-                field.setSaved(Boolean(saved[provider]), false);
+                field.setSaved(Boolean(keys[provider]), false);
+                field.setStoredValue(keys[provider] || '');
             }
         }
     } catch (error) { reportSettingsError(error); }
@@ -409,16 +469,19 @@ async function loadSettings(loadedSettings) {
                 closeApp: settings.keyboard_shortcuts?.close_app || 'Ctrl+Shift+X'
             },
             customWords: settings.custom_words || [],
+            dictionaryReplacements: settings.dictionary_replacements || [],
             wordCorrectionThreshold: settings.word_correction_threshold ?? 0.18,
             wordCorrectionEnabled: settings.word_correction_enabled ?? true,
             prompts: settings.prompts || {}
         };
         
         sections.transcription.loadValues(normalizedSettings);
+        sections.dictionary.loadValues(normalizedSettings);
         sections.rewrite.loadValues(normalizedSettings);
         sections.general.loadValues(normalizedSettings);
         sections.shortcuts.loadValues(normalizedSettings);
         sections.ui.loadValues(normalizedSettings);
+        await refreshCredentials();
         
         const theme = normalizedSettings.darkModeEnabled ? 'dark' : 'light';
         document.documentElement.setAttribute('data-theme', theme);
@@ -454,6 +517,7 @@ async function persistSettings() {
     isSavingSettings = true;
     try {
         const transcriptionValues = sections.transcription.getValues();
+        const dictionaryValues = sections.dictionary.getValues();
         const rewriteValues = sections.rewrite.getValues();
         const generalValues = sections.general.getValues();
         const shortcutValues = sections.shortcuts.getValues();
@@ -487,9 +551,10 @@ async function persistSettings() {
                 toggle_debug: shortcutValues.keyboardShortcuts.toggleDebug,
                 close_app: shortcutValues.keyboardShortcuts.closeApp
             },
-            custom_words: transcriptionValues.customWords || [],
-            word_correction_threshold: transcriptionValues.wordCorrectionThreshold ?? 0.18,
-            word_correction_enabled: transcriptionValues.wordCorrectionEnabled ?? true
+            custom_words: dictionaryValues.customWords || [],
+            dictionary_replacements: dictionaryValues.dictionaryReplacements || [],
+            word_correction_threshold: dictionaryValues.wordCorrectionThreshold ?? 0.18,
+            word_correction_enabled: dictionaryValues.wordCorrectionEnabled ?? true
         };
         
         await invoke('save_settings', { settings });
@@ -566,6 +631,34 @@ function cmpSemver(a, b) {
 // Global registry for all custom dropdowns
 const customDropdowns = [];
 
+// Dropdowns are portalled to body, above the native material. Cut the covered
+// HTML content out of the inner frame so labels do not bleed through the glass.
+const dropdownMaskProperties = ['mask-image', 'mask-size', 'mask-position', 'mask-repeat', 'mask-composite',
+    '-webkit-mask-image', '-webkit-mask-size', '-webkit-mask-position', '-webkit-mask-repeat', '-webkit-mask-composite'];
+function clearDropdownCutout() {
+    const frame = document.querySelector('.settings-content-frame');
+    if (frame) dropdownMaskProperties.forEach(property => frame.style.removeProperty(property));
+}
+function updateDropdownCutout(options) {
+    clearDropdownCutout();
+    if (!document.documentElement.classList.contains('macos-vibrancy') ||
+        matchMedia('(prefers-reduced-transparency: reduce)').matches) return;
+    const frame = document.querySelector('.settings-content-frame');
+    if (!frame) return;
+    const host = frame.getBoundingClientRect();
+    const popup = options.getBoundingClientRect();
+    const image = 'linear-gradient(#000, #000), linear-gradient(#000, #000)';
+    const size = `100% 100%, ${popup.width}px ${popup.height}px`;
+    const position = `0 0, ${popup.left - host.left}px ${popup.top - host.top}px`;
+    for (const prefix of ['-webkit-', '']) {
+        frame.style.setProperty(`${prefix}mask-image`, image);
+        frame.style.setProperty(`${prefix}mask-size`, size);
+        frame.style.setProperty(`${prefix}mask-position`, position);
+        frame.style.setProperty(`${prefix}mask-repeat`, 'no-repeat');
+        frame.style.setProperty(`${prefix}mask-composite`, prefix ? 'xor' : 'exclude');
+    }
+}
+
 function createCustomSelect(selectElement) {
     const selectWrapper = document.createElement('div');
     selectWrapper.className = 'custom-select-wrapper';
@@ -591,6 +684,8 @@ function createCustomSelect(selectElement) {
     selectWrapper.appendChild(selectElement);
     selectElement.style.display = 'none';
 
+    registerFieldShimmer(trigger);
+
     // Set initial text
     const selectedOption = selectElement.options[selectElement.selectedIndex];
     if (selectedOption) trigger.querySelector('span').textContent = selectedOption.textContent;
@@ -609,6 +704,7 @@ function createCustomSelect(selectElement) {
             if (!this.isOpen()) return;
             
             options.classList.remove('open');
+            clearDropdownCutout();
             const gradientBorder = selectWrapper.closest('.focus-gradient-border');
             if (gradientBorder) {
                 gradientBorder.classList.remove('active');
@@ -678,6 +774,7 @@ function createCustomSelect(selectElement) {
                     options.style.overflowY = 'auto';
                 }
             }
+            updateDropdownCutout(options);
         },
         
         toggle() {
@@ -720,6 +817,16 @@ document.addEventListener('click', (e) => {
             dropdown.close();
         }
     });
+});
+
+window.addEventListener('resize', () => customDropdowns.forEach(dropdown => dropdown.close()));
+document.addEventListener('scroll', event => {
+    customDropdowns.forEach(dropdown => {
+        if (!dropdown.options.contains(event.target)) dropdown.close();
+    });
+}, true);
+matchMedia('(prefers-reduced-transparency: reduce)').addEventListener('change', () => {
+    customDropdowns.forEach(dropdown => { if (dropdown.isOpen()) updateDropdownCutout(dropdown.options); });
 });
 
 function initializeCustomSelects() {

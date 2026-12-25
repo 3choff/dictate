@@ -55,6 +55,15 @@
         }
     },
     "transcription": {
+        "dictionaryTooltip": "Eigene Wörter und Ersetzungen verbessern die Transkription.",
+        "useDictionary": "Wörterbuch verwenden",
+        "dictionary": "Wörterbuch",
+        "dictionaryHelp": "Gemini erhält diese Wörter als Vokabularhinweise. Andere Modelle nutzen die Ähnlichkeitskorrektur. Explizite Ersetzungen gelten danach für alle Modelle.",
+        "replacements": "Explizite Ersetzungen",
+        "replaceFrom": "Erkannt als",
+        "replaceWith": "Ersetzen durch",
+        "removeReplacement": "Ersetzung entfernen",
+
         "title": "Transkription",
         "language": "Sprache",
         "model": "Modell",

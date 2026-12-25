@@ -41,18 +41,13 @@ export class UISection {
         section.id = 'ui-section';
         
         const title = document.createElement('h2');
-        title.textContent = i18n.t('interface.title');
+        title.textContent = i18n.t('interface.appearance');
         title.className = 'section-title';
         section.appendChild(title);
         
         // Appearance group
         const appearanceGroup = document.createElement('div');
         appearanceGroup.className = 'settings-group';
-
-        const appearanceLabel = document.createElement('div');
-        appearanceLabel.className = 'settings-group-label';
-        appearanceLabel.textContent = i18n.t('interface.appearance');
-        appearanceGroup.appendChild(appearanceLabel);
 
         const appearanceBody = document.createElement('div');
         appearanceBody.className = 'settings-group-body';
@@ -63,6 +58,11 @@ export class UISection {
         appearanceGroup.appendChild(appearanceBody);
         section.appendChild(appearanceGroup);
         
+        return section;
+    }
+
+    // Shared control instances keep their existing persistence and event handlers.
+    renderBehavior() {
         // Behavior group
         const behaviorGroup = document.createElement('div');
         behaviorGroup.className = 'settings-group';
@@ -79,9 +79,8 @@ export class UISection {
         behaviorBody.appendChild(this.closeToTrayToggle.render());
         behaviorBody.appendChild(this.transcriptOverlayToggle.render());
         behaviorGroup.appendChild(behaviorBody);
-        section.appendChild(behaviorGroup);
+        return behaviorGroup;
         
-        return section;
     }
 
     initialize(saveSettingsFn) {

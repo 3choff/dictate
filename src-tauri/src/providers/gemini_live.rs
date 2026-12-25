@@ -183,6 +183,7 @@ pub async fn start_streaming(
     language: Option<String>,
     smart_transcription: Option<bool>,
     push_to_talk: bool,
+    vocabulary: &[String],
 ) -> Result<(
     tokio::sync::mpsc::Sender<Vec<u8>>,
     tokio::sync::mpsc::Receiver<GeminiUpdate>,
@@ -216,10 +217,7 @@ pub async fn start_streaming(
             "generationConfig": {
                 "responseModalities": ["TEXT"]
             },
-            "inputAudioTranscription": {
-                "mode": mode,
-                "languageCodes": language.as_ref().into_iter().collect::<Vec<_>>()
-            }
+            "inputAudioTranscription": crate::services::dictionary::gemini_config(mode, language.as_deref(), vocabulary, true)
         }
     });
     

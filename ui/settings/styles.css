@@ -150,9 +150,8 @@ html.macos-vibrancy[data-theme="dark"] .settings-group-body {
 }
 
 .settings-group-body {
-    border-radius: 10px;
-    border: 1px solid var(--border-color);
-    padding: 10px 12px;
+    border: none;
+    padding: 0;
     display: flex;
     flex-direction: column;
     /* gap: 8px; */
@@ -271,24 +270,39 @@ html.macos-vibrancy[data-theme="dark"] .settings-group-body {
 
 .eye-toggle {
     position: absolute;
-    right: 8px;
+    right: 4px;
     top: 50%;
     transform: translateY(-50%);
     background: transparent;
+    color: var(--label-color);
+    opacity: 0.6;
+    transition: color 0.2s ease, background-color 0.2s ease, opacity 0.2s ease;
     border: none;
+    border-radius: 4px;
     padding: 0;
     margin: 0;
     cursor: pointer;
-    height: 20px;
-    width: 20px;
+    height: 26px;
+    width: 26px;
     display: flex;
     align-items: center;
     justify-content: center;
-    z-index: 1;
+    z-index: 2;
 }
-
-.eye-toggle:hover svg path {
-    fill: var(--text-color);
+.eye-toggle svg {
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: currentColor;
+}
+.eye-toggle:hover {
+    opacity: 1;
+    color: var(--accent-color);
+    background: var(--active-bg);
+}
+.eye-toggle:focus-visible {
+    outline: 1px solid var(--accent-color);
+    outline-offset: 1px;
 }
 
 .help-link {
@@ -337,7 +351,7 @@ html.macos-vibrancy[data-theme="dark"] .settings-group-body {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-top: 40px;
+    margin-top: 24px;
     margin-bottom: 16px;
     gap: 12px;
 }
@@ -364,10 +378,15 @@ html.macos-vibrancy[data-theme="dark"] .settings-group-body {
     display: none;
 }
 
-.about-button .about-icon {
+.about-button svg {
+    width: 22px;
+    height: 22px;
+    flex-shrink: 0;
+}
+
+#about-source-code svg {
     width: 20px;
     height: 20px;
-    flex-shrink: 0;
 }
 
 .about-button {
@@ -430,7 +449,7 @@ html.macos-vibrancy[data-theme="dark"] .settings-group-body {
     left: 0;
     right: 0;
     background-color: var(--secondary-fullbg);
-    border: 1px solid var(--border-color);
+    border: 0;
     border-radius: 8px;
     margin-top: 4px;
     overflow: hidden;
@@ -442,28 +461,24 @@ html.macos-vibrancy[data-theme="dark"] .settings-group-body {
     display: block;
 }
 
-/* The list lives inside the webview, so blur the settings content behind it.
-   AppKit's glass remains behind the entire window. */
-@media not (prefers-reduced-transparency: reduce) {
-    html.macos-vibrancy[data-theme="light"] .custom-options {
-        --dropdown-glass-fill: rgba(255, 255, 255, 0.74);
-        --dropdown-glass-edge: rgba(255, 255, 255, 0.85);
-    }
+/* The native material already supplies the frost. CSS backdrop-filter cannot
+   sample it and can flatten this WebKit layer to an opaque fill. */
+html.macos-vibrancy[data-theme="light"] .custom-options {
+    background-color: rgba(255, 255, 255, 0.10);
+}
 
-    html.macos-vibrancy[data-theme="dark"] .custom-options {
-        --dropdown-glass-fill: rgba(30, 30, 32, 0.80);
-        --dropdown-glass-edge: rgba(255, 255, 255, 0.18);
-    }
+html.macos-vibrancy[data-theme="dark"] .custom-options {
+    background-color: rgba(30, 30, 32, 0.12);
+}
 
-    @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-        html.macos-vibrancy .custom-options {
-            background-color: var(--dropdown-glass-fill, var(--secondary-fullbg));
-            -webkit-backdrop-filter: blur(18px) saturate(1.25);
-            backdrop-filter: blur(18px) saturate(1.25);
-            border-color: var(--dropdown-glass-edge, var(--border-color));
-            box-shadow: inset 0 1px 1px var(--dropdown-glass-edge, transparent),
-                        0 4px 12px rgba(0, 0, 0, 0.30);
-        }
+html.macos-vibrancy .custom-options {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+    html.macos-vibrancy .custom-options {
+        background-color: var(--secondary-fullbg);
     }
 }
 
@@ -743,6 +758,7 @@ html.macos-vibrancy[data-theme="dark"] .settings-group-body {
 }
 
 .shortcut-input-container .focus-gradient-border {
+    --shimmer-inner-radius: 8px;
     display: flex;
     align-items: center;
 }
@@ -844,8 +860,10 @@ html.macos-vibrancy[data-theme="dark"] .settings-group-body {
     gap: 12px;
 }
 
-.slider-input {
+input.slider-input {
     flex: 1;
+    border: 1px solid var(--border-color);
+    box-sizing: border-box;
     height: 6px;
     -webkit-appearance: none;
     appearance: none;
@@ -853,6 +871,13 @@ html.macos-vibrancy[data-theme="dark"] .settings-group-body {
     border-radius: 3px;
     outline: none;
     cursor: pointer;
+}
+
+html.macos-vibrancy[data-theme="light"] .slider-input {
+    border-color: rgba(0, 0, 0, 0.10);
+}
+html.macos-vibrancy[data-theme="dark"] .slider-input {
+    border-color: rgba(255, 255, 255, 0.12);
 }
 
 .slider-input::-webkit-slider-thumb {
@@ -909,6 +934,10 @@ html.macos-vibrancy[data-theme="dark"] .settings-group-body {
 
 .custom-words-input-row .focus-gradient-border {
     flex: 1;
+    min-width: 0;
+}
+.custom-word-entry .custom-words-input {
+    padding-right: 42px;
 }
 
 .custom-words-input {
@@ -930,25 +959,33 @@ html.macos-vibrancy[data-theme="dark"] .settings-group-body {
 }
 
 .custom-words-add-btn {
-    height: 36px;
-    padding: 0 16px;
-    background: var(--accent-color);
-    color: white;
+    position: absolute;
+    right: 4px;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 2;
+    width: 26px;
+    height: 26px;
+    padding: 0;
     border: none;
-    border-radius: 8px;
-    font-size: 13px;
-    font-weight: 500;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--label-color);
+    opacity: 0.6;
+    transition: color 0.2s ease, background-color 0.2s ease, opacity 0.2s ease;
     cursor: pointer;
-    transition: all 0.2s ease;
     display: flex;
     align-items: center;
     justify-content: center;
 }
-
 .custom-words-add-btn:hover {
-    background: var(--accent-hover);
-    /* background: #0093e8; */
-    /* transform: translateY(-1px); */
+    opacity: 1;
+    color: var(--accent-color);
+    background: var(--active-bg);
+}
+.custom-words-add-btn:focus-visible {
+    outline: 1px solid var(--accent-color);
+    outline-offset: 1px;
 }
 
 .custom-words-list {
@@ -996,10 +1033,11 @@ html.macos-vibrancy[data-theme="dark"] .settings-group-body {
     align-items: center;
     gap: 6px;
     padding: 4px 8px 4px 12px;
-    /* background: var(--accent-glow-strong); */
-    border: 1px solid var(--accent-color);
-    border-radius: 16px;
+    background: var(--secondary-bg);
+    border: none;
+    border-radius: 8px;
     font-size: 13px;
+    line-height: 18px;
     color: var(--text-color);
 }
 
@@ -1141,3 +1179,98 @@ html.macos-vibrancy[data-theme="dark"] .settings-group-body {
 }
 
 #settings-operation-status:empty { display: none; }
+
+/* Action buttons share the input fields' gradient edge. */
+.settings-button-shimmer {
+    --shimmer-inner-radius: 8px;
+    display: inline-flex;
+    flex-shrink: 0;
+    vertical-align: middle;
+}
+.settings-button-shimmer > button {
+    position: relative;
+    z-index: 1;
+    border-color: transparent;
+}
+.settings-button-shimmer:has(> button:disabled)::after {
+    background-position: 0% 0%;
+    transition: none;
+    opacity: 0.5;
+}
+
+/* Dictionary rules use the existing field/button shimmer wrappers. */
+.dictionary-description { color: var(--text-secondary); font-size: 12px; margin: 0 0 12px; }
+.dictionary-replacements { margin-top: 16px; }
+.dictionary-replacement-entry { margin-top: 8px; }
+.dictionary-replacement-fields {
+    display: flex;
+    align-items: center;
+    height: 34px;
+    padding-right: 34px;
+    border-radius: 7px;
+    background: var(--secondary-bg);
+}
+.dictionary-replacement-fields .custom-words-input {
+    flex: 1 1 0;
+    width: 0;
+    min-width: 0;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+}
+.dictionary-replacement-arrow {
+    flex-shrink: 0;
+    color: var(--label-color);
+    font-size: 14px;
+    line-height: 1;
+}
+.dictionary-replacement-row { gap: 6px; }
+.dictionary-replacement-row span {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.dictionary-replacement-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-inline: 0;
+}
+.dictionary-replacement-list > .dictionary-chip-border {
+    flex: 0 0 auto;
+    width: max-content;
+    box-sizing: border-box;
+}
+.dictionary-replacement-row { box-sizing: border-box; }
+
+/* The whole dictionary entry owns one shimmer; its remove button stays plain. */
+.dictionary-chip-border {
+    --shimmer-inner-radius: 8px;
+    display: inline-flex;
+    max-width: 100%;
+    min-width: 0;
+    align-self: flex-start;
+}
+.dictionary-chip-border .custom-words-tag { min-width: 0; max-width: 100%; }
+.dictionary-chip-border .custom-words-remove-btn { flex-shrink: 0; }
+
+.custom-words-list { align-items: flex-start; align-content: flex-start; }
+
+/* Group headings and controls share one left edge without enclosing cards. */
+.settings-backup-actions { display: block; }
+.settings-backup-actions .about-row { margin-top: 24px; }
+.settings-backup-actions .about-button { justify-content: flex-start; gap: 4px; flex-shrink: 0; }
+
+/* Indent grouped controls only in Customize. */
+#general-section .settings-group-body {
+    padding-left: 12px;
+}
+
+.shortcut-fn-setup { margin-top: 16px; }
+
+.shortcut-fn-setup .about-row { margin-top: 0; margin-bottom: 8px; }
+.shortcut-fn-setup .about-button { gap: 4px; }
+.shortcut-fn-setup .settings-description p { margin: 8px 0; }
+
+.fn-inline-globe { width: 1em; height: 1em; vertical-align: -0.14em; }

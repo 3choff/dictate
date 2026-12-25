@@ -55,6 +55,15 @@
         }
     },
     "transcription": {
+        "dictionaryTooltip": "Utilise les mots et remplacements personnalisés pour améliorer la transcription.",
+        "useDictionary": "Utiliser le dictionnaire",
+        "dictionary": "Dictionnaire",
+        "dictionaryHelp": "Gemini reçoit ces mots comme indications de vocabulaire. Les autres modèles utilisent une correction approximative. Les remplacements explicites s’appliquent ensuite à tous les modèles.",
+        "replacements": "Remplacements explicites",
+        "replaceFrom": "Reconnu comme",
+        "replaceWith": "Remplacer par",
+        "removeReplacement": "Supprimer le remplacement",
+
         "title": "Transcription",
         "language": "Langue",
         "model": "Modèle",

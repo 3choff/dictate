@@ -41,6 +41,8 @@ pub async fn start_streaming_transcription(
 ) -> Result<String, String> {
     super::settings::migrate_settings(&app)?;
     let api_key = services::credentials::required(&provider)?;
+    let settings = super::settings::get_settings_sync(&app)?;
+    let dictionary = services::dictionary::Dictionary::new(&settings, &provider);
     let composition_owner = services::text_insertion::composition_owner(&app, &insertion_mode).await?;
     // Get or create streaming state
     let state = app.state::<StreamingState>();
@@ -103,15 +105,7 @@ pub async fn start_streaming_transcription(
                     }
                     
                     // Apply word correction if custom words are configured
-                    let corrected_transcript = if let Ok(settings) = crate::commands::settings::get_settings_sync(&app_clone) {
-                        if settings.word_correction_enabled {
-                            apply_word_correction_sync(&transcript, &settings.custom_words, settings.word_correction_threshold)
-                        } else {
-                            transcript.clone()
-                        }
-                    } else {
-                        transcript.clone()
-                    };
+                    let corrected_transcript = dictionary.process(&transcript);
                     
                     // Process voice commands if enabled
                     if voice_cmds_enabled {
@@ -234,15 +228,7 @@ pub async fn start_streaming_transcription(
                     
                     // Apply word correction if custom words are configured
                     // Apply word correction if custom words are configured
-                    let corrected_transcript = if let Ok(settings) = crate::commands::settings::get_settings_sync(&app_clone) {
-                        if settings.word_correction_enabled {
-                            apply_word_correction_sync(&formatted_transcript, &settings.custom_words, settings.word_correction_threshold)
-                        } else {
-                            formatted_transcript.clone()
-                        }
-                    } else {
-                        formatted_transcript.clone()
-                    };
+                    let corrected_transcript = dictionary.process(&formatted_transcript);
                     
                     // Process voice commands if enabled
                     if voice_cmds_enabled {
@@ -376,7 +362,7 @@ pub async fn start_streaming_transcription(
                             } else {
                                 normalize_whisper_transcript(&completed_word)
                             };
-                            let corrected = apply_word_correction_if_needed(&formatted, &app_clone).await;
+                            let corrected = dictionary.process(&formatted);
                             let final_text = if word_leading && !corrected.starts_with(' ') {
                                 format!(" {}", corrected)
                             } else {
@@ -433,7 +419,7 @@ pub async fn start_streaming_transcription(
                                     
                                     let had_cmd = flush_voxtral_text(
                                         &buffer_text, leading, smart_format,
-                                        &insertion_mode, &app_clone, &voice_commands, composition_owner.as_deref()
+                                        &insertion_mode, &app_clone, &voice_commands, composition_owner.as_deref(), &dictionary
                                     ).await;
                                     if had_cmd {
                                         last_command_time = Some(tokio::time::Instant::now());
@@ -449,7 +435,7 @@ pub async fn start_streaming_transcription(
                                     
                                     let had_cmd = flush_voxtral_text(
                                         &buffer_text, leading, smart_format,
-                                        &insertion_mode, &app_clone, &voice_commands, composition_owner.as_deref()
+                                        &insertion_mode, &app_clone, &voice_commands, composition_owner.as_deref(), &dictionary
                                     ).await;
                                     if had_cmd {
                                         last_command_time = Some(tokio::time::Instant::now());
@@ -500,7 +486,7 @@ pub async fn start_streaming_transcription(
                                     
                                     let had_cmd = flush_voxtral_text(
                                         &buffer_text, leading, smart_format,
-                                        &insertion_mode, &app_clone, &voice_commands, composition_owner.as_deref()
+                                        &insertion_mode, &app_clone, &voice_commands, composition_owner.as_deref(), &dictionary
                                     ).await;
                                     if had_cmd {
                                         last_command_time = Some(tokio::time::Instant::now());
@@ -561,7 +547,7 @@ pub async fn start_streaming_transcription(
                     
                     flush_voxtral_text(
                         &buffer_text, leading, smart_format,
-                        &insertion_mode, &app_clone, &voice_commands, composition_owner.as_deref()
+                        &insertion_mode, &app_clone, &voice_commands, composition_owner.as_deref(), &dictionary
                     ).await;
                 }
                 
@@ -648,15 +634,7 @@ pub async fn start_streaming_transcription(
                     };
                     
                     // Apply word correction if custom words are configured
-                    let corrected_transcript = if let Ok(settings) = crate::commands::settings::get_settings_sync(&app_clone) {
-                        if settings.word_correction_enabled {
-                            apply_word_correction_sync(&formatted_transcript, &settings.custom_words, settings.word_correction_threshold)
-                        } else {
-                            formatted_transcript.clone()
-                        }
-                    } else {
-                        formatted_transcript.clone()
-                    };
+                    let corrected_transcript = dictionary.process(&formatted_transcript);
                     
                     // Process voice commands if enabled
                     if voice_cmds_enabled {
@@ -728,6 +706,7 @@ pub async fn start_streaming_transcription(
                 gemini_language,
                 smart_transcription,
                 push_to_talk.unwrap_or(false),
+                &dictionary.vocabulary,
             )
             .await
             .map_err(|e| format!("Failed to start Gemini Live: {}", e))?;
@@ -869,15 +848,7 @@ pub async fn start_streaming_transcription(
                     }
                     
                     // Apply word correction if custom words are configured
-                    let corrected_transcript = if let Ok(settings) = crate::commands::settings::get_settings_sync(&app_clone) {
-                        if settings.word_correction_enabled {
-                            apply_word_correction_sync(&transcript, &settings.custom_words, settings.word_correction_threshold)
-                        } else {
-                            transcript.clone()
-                        }
-                    } else {
-                        transcript.clone()
-                    };
+                    let corrected_transcript = dictionary.process(&transcript);
                     
                     // Original shared flow: local commands in both SMART and VERBATIM.
                     if voice_cmds_enabled {
@@ -1019,14 +990,6 @@ fn normalize_whisper_transcript(text: &str) -> String {
     cleaned.split_whitespace().collect::<Vec<&str>>().join(" ")
 }
 
-// Helper function to apply word correction to transcript
-fn apply_word_correction_sync(text: &str, custom_words: &[String], threshold: f64) -> String {
-    if custom_words.is_empty() {
-        return text.to_string();
-    }
-    services::word_correction::apply_custom_words(text, custom_words, threshold)
-}
-
 /// Execute a voice command action (for streaming)
 async fn execute_streaming_command_action(action: &CommandAction, app: &AppHandle, owner: Option<&str>) -> Result<(), String> {
     if !matches!(action, CommandAction::InsertText(_)) {
@@ -1085,6 +1048,7 @@ async fn flush_voxtral_text(
     app: &AppHandle,
     voice_commands: &Option<VoiceCommands>,
     owner: Option<&str>,
+    dictionary: &services::dictionary::Dictionary,
 ) -> bool {
     // Apply formatting
     let formatted = if smart_format {
@@ -1094,7 +1058,7 @@ async fn flush_voxtral_text(
     };
     
     // Apply word correction
-    let corrected = apply_word_correction_if_needed(&formatted, app).await;
+    let corrected = dictionary.process(&formatted);
     
     // Process voice commands if available
     let mut had_command = false;
@@ -1142,17 +1106,4 @@ async fn flush_voxtral_text(
     }
     
     had_command
-}
-
-/// Apply word correction using app settings (async helper for Voxtral buffer)
-async fn apply_word_correction_if_needed(text: &str, app: &AppHandle) -> String {
-    if let Ok(settings) = crate::commands::settings::get_settings_sync(&app) {
-        if settings.word_correction_enabled {
-            apply_word_correction_sync(text, &settings.custom_words, settings.word_correction_threshold)
-        } else {
-            text.to_string()
-        }
-    } else {
-        text.to_string()
-    }
 }

@@ -95,6 +95,7 @@ pub async fn transcribe_verbose(
     audio_data: Vec<u8>,
     api_key: String,
     _language: Option<String>,
+    vocabulary: &[String],
 ) -> Result<String, Box<dyn std::error::Error>> {
     if audio_data.len() < 100 {
         return Err("Audio data too small".into());
@@ -111,7 +112,7 @@ pub async fn transcribe_verbose(
             role: "user".to_string(),
             parts: vec![
                 ContentPart::Text {
-                    text: "Generate a transcript of the speech.".to_string(),
+                    text: crate::services::dictionary::audio_prompt(vocabulary),
                 },
                 ContentPart::InlineData {
                     inline_data: InlineData {
@@ -185,6 +186,7 @@ pub async fn transcribe_specialized_verbose(
     api_key: String,
     language: Option<String>,
     smart_transcription: Option<bool>,
+    vocabulary: &[String],
 ) -> Result<String, Box<dyn std::error::Error>> {
     if audio_data.len() < 100 {
         return Err("Audio data too small".into());
@@ -212,10 +214,7 @@ pub async fn transcribe_specialized_verbose(
             }
         ],
         "generation_config": {
-            "transcription_config": {
-                "mode": mode,
-                "language_codes": language.as_ref().into_iter().collect::<Vec<_>>()
-            }
+            "transcription_config": crate::services::dictionary::gemini_config(mode, language.as_deref(), vocabulary, false)
         }
     });
     

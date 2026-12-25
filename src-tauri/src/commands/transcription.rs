@@ -34,6 +34,9 @@ pub async fn transcribe_audio_segment(
         Some(code) => Some(code.to_string()),
     };
 
+    let settings = super::settings::get_settings_sync(&app)?;
+    let dictionary = services::dictionary::Dictionary::new(&settings, &service);
+
     // Route to selected provider (default: Groq)
     let result: Result<String, String> = match service.as_str() {
         "sambanova" => providers::sambanova::transcribe_verbose(audio_data, api_key, normalized_lang)
@@ -42,10 +45,10 @@ pub async fn transcribe_audio_segment(
         "fireworks" => providers::fireworks::transcribe_verbose(audio_data, api_key, normalized_lang)
             .await
             .map_err(|e| e.to_string()),
-        "gemini" => providers::gemini::transcribe_verbose(audio_data, api_key, normalized_lang)
+        "gemini" => providers::gemini::transcribe_verbose(audio_data, api_key, normalized_lang, &dictionary.vocabulary)
             .await
             .map_err(|e| e.to_string()),
-        "gemini-transcribe" => providers::gemini::transcribe_specialized_verbose(audio_data, api_key, normalized_lang, smart_transcription)
+        "gemini-transcribe" => providers::gemini::transcribe_specialized_verbose(audio_data, api_key, normalized_lang, smart_transcription, &dictionary.vocabulary)
             .await
             .map_err(|e| e.to_string()),
         "mistral" => providers::mistral::transcribe_verbose(audio_data, api_key, normalized_lang)
@@ -74,18 +77,8 @@ pub async fn transcribe_audio_segment(
         normalize_whisper_transcript(&text)
     };
     
-    // Apply word correction if custom words are configured
-    // Load settings to get custom words and threshold
-    if let Ok(settings) = crate::commands::settings::get_settings_sync(&app) {
-        if settings.word_correction_enabled && !settings.custom_words.is_empty() {
-            formatted = services::word_correction::apply_custom_words(
-                &formatted,
-                &settings.custom_words,
-                settings.word_correction_threshold,
-            );
-        }
-    }
-    
+    formatted = dictionary.process(&formatted);
+
     // Process voice commands if enabled
     let voice_cmds_enabled = voice_commands_enabled.unwrap_or(true);
     if voice_cmds_enabled {

@@ -55,6 +55,15 @@
         }
     },
     "transcription": {
+        "dictionaryTooltip": "Gebruik eigen woorden en vervangingen om transcripties te verbeteren.",
+        "useDictionary": "Woordenboek gebruiken",
+        "dictionary": "Woordenboek",
+        "dictionaryHelp": "Gemini gebruikt deze woorden als woordenschathints. Andere modellen gebruiken correctie op gelijkenis. Expliciete vervangingen gelden daarna voor alle modellen.",
+        "replacements": "Expliciete vervangingen",
+        "replaceFrom": "Herkend als",
+        "replaceWith": "Vervangen door",
+        "removeReplacement": "Vervanging verwijderen",
+
         "title": "Transcriptie",
         "language": "Taal",
         "model": "Model",

@@ -717,10 +717,18 @@ html.macos-vibrancy body.compact-mode:not(.compact-idle):not(:has(#micButton.rec
     background-color: rgba(var(--compact-glass-gray), 0.04);
 }
 
-/* Match the visible Jot handle gray in both themes, independent of the backdrop. */
+/* Jot's idle tint lets the native glass and backdrop contribute to the color. */
+:root[data-theme="light"] {
+    --compact-idle-tint: 68, 71, 70;
+}
+
+:root[data-theme="dark"] {
+    --compact-idle-tint: 196, 199, 197;
+}
+
 body.compact-mode.compact-idle .compact-handle,
 html.macos-vibrancy body.compact-mode.compact-idle .compact-handle {
-    background-color: #dadbda;
+    background-color: rgba(var(--compact-idle-tint), 0.18);
 }
 
 body.compact-mode .mic-button.recording .stop-icon {

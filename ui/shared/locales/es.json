@@ -55,6 +55,15 @@
         }
     },
     "transcription": {
+        "dictionaryTooltip": "Usa palabras y sustituciones personalizadas para mejorar la transcripción.",
+        "useDictionary": "Usar diccionario",
+        "dictionary": "Diccionario",
+        "dictionaryHelp": "Gemini recibe estas palabras como pistas de vocabulario. Otros modelos usan corrección aproximada. Las sustituciones explícitas se aplican después a todos los modelos.",
+        "replacements": "Sustituciones explícitas",
+        "replaceFrom": "Reconocido como",
+        "replaceWith": "Sustituir por",
+        "removeReplacement": "Eliminar sustitución",
+
         "title": "Transcripción",
         "language": "Idioma",
         "model": "Modelo",

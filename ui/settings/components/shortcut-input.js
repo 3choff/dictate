@@ -1,3 +1,5 @@
+import { resetIcon } from './reset-icon.js';
+
 /**
  * Reusable shortcut input component
  * Captures keyboard combinations when focused
@@ -113,12 +115,7 @@ export class ShortcutInput {
         const restoreBtn = document.createElement('button');
         restoreBtn.type = 'button';
         restoreBtn.className = 'shortcut-restore-btn';
-        restoreBtn.innerHTML = `
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
-                <path d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2v1z"/>
-                <path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466z"/>
-            </svg>
-        `;
+        restoreBtn.innerHTML = resetIcon('', 14);
         restoreBtn.title = 'Restore to default';
         restoreBtn.addEventListener('click', () => {
             input.value = this.formatShortcut(this.defaultValue);
@@ -133,33 +130,6 @@ export class ShortcutInput {
         wrapper.appendChild(restoreBtn);
         inputContainer.appendChild(wrapper);
         
-        if (/Mac/i.test(navigator.platform) && this.id === 'shortcut-toggle-recording') {
-            const fnButton = document.createElement('button');
-            fnButton.type = 'button';
-            fnButton.className = 'settings-action-button';
-            fnButton.style.alignSelf = 'flex-start';
-            fnButton.textContent = 'Use Fn';
-            fnButton.addEventListener('click', () => {
-                input.value = 'Fn';
-                help.hidden = false;
-                this.changeCallback?.('Fn');
-                input.dispatchEvent(new Event('change', { bubbles: true }));
-                input.blur();
-            });
-            inputContainer.appendChild(fnButton);
-            inputContainer.style.flexDirection = 'column';
-            inputContainer.style.alignItems = 'stretch';
-            inputContainer.style.maxWidth = '220px';
-            const help = document.createElement('p');
-            help.id = this.id + '-fn-help';
-            help.hidden = true;
-            input.addEventListener('change', () => { help.hidden = input.value !== 'Fn'; });
-            help.textContent = 'For Fn, set System Settings → Keyboard → Press 🌐 key to → Do Nothing. With Push-to-Talk enabled, hold Fn to dictate, or press Space while holding Fn for hands-free. Press Fn again to stop.';
-            help.style.fontSize = '12px';
-            help.style.color = 'var(--text-secondary)';
-            inputContainer.appendChild(help);
-        }
-
         container.appendChild(labelDiv);
         container.appendChild(inputContainer);
         

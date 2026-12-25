@@ -110,24 +110,12 @@ fn preserve_case_pattern(original: &str, replacement: &str) -> String {
 
 /// Extracts punctuation prefix and suffix from a word
 fn extract_punctuation(word: &str) -> (&str, &str) {
-    let prefix_end = word.chars().take_while(|c| !c.is_alphabetic()).count();
-    let suffix_start = word
-        .char_indices()
-        .rev()
-        .take_while(|(_, c)| !c.is_alphabetic())
-        .count();
-
-    let prefix = if prefix_end > 0 {
-        &word[..prefix_end]
-    } else {
-        ""
-    };
-
-    let suffix = if suffix_start > 0 {
-        &word[word.len() - suffix_start..]
-    } else {
-        ""
-    };
+    let prefix_end = word.char_indices().find(|(_, c)| c.is_alphabetic())
+        .map(|(index, _)| index).unwrap_or(word.len());
+    let suffix_start = word.char_indices().rev().find(|(_, c)| c.is_alphabetic())
+        .map(|(index, c)| index + c.len_utf8()).unwrap_or(word.len());
+    let prefix = &word[..prefix_end];
+    let suffix = &word[suffix_start..];
 
     (prefix, suffix)
 }
@@ -157,6 +145,11 @@ mod tests {
         assert_eq!(preserve_case_pattern("HELLO", "world"), "WORLD");
         assert_eq!(preserve_case_pattern("Hello", "world"), "World");
         assert_eq!(preserve_case_pattern("hello", "WORLD"), "WORLD");
+    }
+
+    #[test]
+    fn unicode_punctuation_is_safe() {
+        assert_eq!(apply_custom_words("「Handee。」", &["Handy".into()], 0.5), "「Handy。」");
     }
 
     #[test]

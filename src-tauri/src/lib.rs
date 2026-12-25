@@ -706,6 +706,7 @@ pub fn run() {
             commands::save_api_key,
             commands::delete_api_key,
             commands::credential_status,
+            commands::get_saved_api_keys,
             commands::set_configuration_activity,
             commands::export_settings,
             commands::import_settings,

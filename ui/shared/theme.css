@@ -90,7 +90,7 @@
     --track-bg: #3c3c3c;
 
     /* Tooltips */
-    --tooltip-bg: rgba(28, 28, 30, 0.95);
+    --tooltip-bg: rgba(28, 28, 30, 0.65);
     --tooltip-text: #e8eaed;
     /* --tooltip-arrow: rgba(28, 28, 30, 0.95); */
 
@@ -191,7 +191,7 @@
     --track-bg: #919191;
 
     /* Tooltips */
-    --tooltip-bg: rgba(255, 255, 255, 0.98);
+    --tooltip-bg: rgba(255, 255, 255, 0.65);
     --tooltip-text: #1d1d1f;
     /* --tooltip-arrow: rgba(255, 255, 255, 0.98); */
 
@@ -266,8 +266,10 @@ input::-ms-clear {
     position: relative;
     isolation: isolate;
     background-clip: padding-box;
+    /* Reserve exactly the stroke width; the inner control owns the fill. */
+    --shimmer-inner-radius: 7px;
     border: 1px solid transparent;
-    border-radius: 8px;
+    border-radius: calc(var(--shimmer-inner-radius) + 1px);
     transition: transform 0.2s ease;
 }
 
@@ -278,7 +280,9 @@ input::-ms-clear {
 .focus-gradient-border::after {
     content: "";
     position: absolute;
-    inset: -2px;
+    /* Fill the reserved wrapper border with no extra gap. The mask's 1px
+       inset makes its inner curve match the control's corner radius. */
+    inset: -1px;
     border-radius: inherit;
     z-index: 0;
     padding: 1px;
@@ -296,7 +300,7 @@ input::-ms-clear {
     background-size: 400% 200%;
     background-position: 0% 0%;
     opacity: 1;
-    transition: background-position 0.6s ease-out;
+    transition: background-position var(--shimmer-duration, 0.6s) ease-out;
     pointer-events: none;
 
     /* Masking to create a hollow border */
@@ -328,4 +332,22 @@ input::-ms-clear {
 
 .focus-gradient-border.select-disabled .custom-select-trigger {
     cursor: not-allowed;
+}
+
+/* Tooltips blur the HTML content underneath, independently of native window frost. */
+html .tooltip, html .api-key-tooltip {
+    -webkit-backdrop-filter: blur(16px) saturate(140%);
+    backdrop-filter: blur(16px) saturate(140%);
+    max-width: calc(100vw - 16px);
+    box-sizing: border-box;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+@media (prefers-reduced-transparency: reduce) {
+    :root, html.macos-vibrancy[data-theme] { --tooltip-bg: var(--secondary-fullbg); }
+    body .tooltip, body .api-key-tooltip {
+        background: var(--tooltip-bg);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
 }

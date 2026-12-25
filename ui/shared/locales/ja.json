@@ -55,6 +55,15 @@
         }
     },
     "transcription": {
+        "dictionaryTooltip": "登録した単語と置換ルールで文字起こしを改善します。",
+        "useDictionary": "辞書を使用",
+        "dictionary": "辞書",
+        "dictionaryHelp": "Geminiには語彙のヒントを送信します。他のモデルには類似語補正を使用します。明示的な置換はその後、すべてのモデルに適用されます。",
+        "replacements": "明示的な置換",
+        "replaceFrom": "認識された語句",
+        "replaceWith": "置換先",
+        "removeReplacement": "置換を削除",
+
         "title": "文字起こし",
         "language": "言語",
         "model": "モデル",
