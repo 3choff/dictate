@@ -204,8 +204,8 @@ let SAVED_API_KEYS = {};
 function hasApiKey(service) {
     const shared = {
         'gemini-live': 'gemini', 'gemini-transcribe': 'gemini',
-        'gemini-transcribe-live-1': 'gemini', 'gemini-flash': 'gemini',
-        'gemini-flash-lite': 'gemini', 'gemini-hydrogen': 'gemini',
+        'gemini-transcribe-live-1': 'gemini',
+        'gemini-flash-lite': 'gemini', 'gemini-helium': 'gemini',
         'inception-mercury-3': 'inception', 'voxtral': 'mistral'
     };
     return service === 'crisperwhisper' || Boolean(SAVED_API_KEYS[shared[service] || service]);

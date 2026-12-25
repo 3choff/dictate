@@ -20,7 +20,7 @@ const SERVICE: &str = "com.3choff.dictate.api-keys";
 pub fn provider(service: &str) -> Result<&str, String> {
     let name = match service {
         "gemini-live" | "gemini-transcribe" | "gemini-transcribe-live-1" |
-        "gemini-flash" | "gemini-flash-lite" | "gemini-hydrogen" => "gemini",
+        "gemini-flash-lite" | "gemini-helium" => "gemini",
         "inception-mercury-3" => "inception",
         "voxtral" => "mistral",
         other => other,
@@ -84,7 +84,7 @@ mod tests {
     use super::*;
     #[test]
     fn shared_models_use_the_correct_credential() {
-        for model in ["gemini-live", "gemini-transcribe-live-1", "gemini-flash", "gemini-hydrogen"] {
+        for model in ["gemini-live", "gemini-transcribe-live-1", "gemini-helium"] {
             assert_eq!(provider(model).unwrap(), "gemini");
         }
         assert_eq!(provider("inception-mercury-3").unwrap(), "inception");

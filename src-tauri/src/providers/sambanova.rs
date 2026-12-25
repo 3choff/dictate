@@ -169,7 +169,7 @@ pub async fn rewrite_text(
     
     // Construct the request body
     let request_body = ChatCompletionRequest {
-        model: "Meta-Llama-3.3-70B-Instruct".to_string(),
+        model: "MiniMax-M3.1-Flash".to_string(),
         messages: vec![ChatMessage {
             role: "user".to_string(),
             content: format!("{}\n\n{}", prompt, text),

@@ -19,3 +19,5 @@ pub mod text_insertion;
 pub mod fn_shortcut;
 
 pub mod credentials;
+
+pub mod api_errors;

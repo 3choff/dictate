@@ -59,21 +59,8 @@ pub async fn transcribe_audio_segment(
             .map_err(|e| e.to_string()),
     };
 
-    let text = result
-        .map_err(|error_msg| {
-            
-            // Check for specific error types
-            if error_msg.contains("rate limit") || error_msg.contains("429") {
-                "Rate limit exceeded. Please wait a moment.".to_string()
-            } else if error_msg.contains("network") || error_msg.contains("connection") || error_msg.contains("Connection failed") {
-                "Network error. Check your connection.".to_string()
-            } else if error_msg.contains("401") || error_msg.contains("unauthorized") {
-                "Invalid API key.".to_string()
-            } else {
-                format!("Transcription failed: {}", error_msg)
-            }
-        })?;
-    
+    let text = result.map_err(|message| services::api_errors::friendly(&message))?;
+
     // Skip empty transcriptions
     if text.trim().is_empty() {
         return Ok(String::new());

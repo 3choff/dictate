@@ -71,7 +71,7 @@ pub struct Settings {
     pub visualization_style: VisualizationStyle,
     #[serde(default = "default_api_service")]
     pub api_service: String,
-    #[serde(default = "default_rewrite_provider")]
+    #[serde(default = "default_rewrite_provider", deserialize_with = "deserialize_rewrite_provider")]
     pub rewrite_provider: String,
     #[serde(default = "default_rewrite_mode")]
     pub rewrite_mode: String,
@@ -244,6 +244,16 @@ fn default_keyboard_shortcuts() -> KeyboardShortcuts {
 
 fn default_api_service() -> String {
     "groq".to_string()
+}
+
+// Preserve existing selections and backups when retired rewrite options are loaded.
+fn deserialize_rewrite_provider<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let value = String::deserialize(deserializer)?;
+    Ok(match value.as_str() {
+        "gemini-hydrogen" | "gemini-flash" => "gemini-helium".into(),
+        "mistral-5-nano" => "mistral".into(),
+        _ => value,
+    })
 }
 
 fn default_rewrite_provider() -> String {
@@ -1233,6 +1243,7 @@ pub fn prepare_error_overlay(app: &AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn show_error_overlay(app: AppHandle, message: String, duration: u64) -> Result<(), String> {
+    let message = crate::services::api_errors::friendly(&message);
     let window = app.get_webview_window("error_overlay").ok_or("Message overlay is unavailable")?;
     wait_for_frontend(&app, "error_overlay").await?;
     let script = format!("window.__showErrorMessage__({}, {});", serde_json::to_string(&message).map_err(|error| error.to_string())?, duration);
@@ -1660,4 +1671,21 @@ pub async fn reposition_transcript_overlay(app: AppHandle) -> Result<bool, Strin
         }
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod rewrite_model_tests {
+    use super::*;
+
+    #[test]
+    fn retired_rewrite_selections_migrate_and_roundtrip_as_helium() {
+        for model in ["gemini-hydrogen", "gemini-flash", "gemini-helium"] {
+            let mut value = serde_json::to_value(Settings::default()).unwrap();
+            value["rewrite_provider"] = serde_json::json!(model);
+            let settings: Settings = serde_json::from_value(value).unwrap();
+            assert_eq!(settings.rewrite_provider, "gemini-helium");
+            crate::commands::backup::validate(&settings).unwrap();
+            assert_eq!(serde_json::to_value(&settings).unwrap()["rewrite_provider"], "gemini-helium");
+        }
+    }
 }
