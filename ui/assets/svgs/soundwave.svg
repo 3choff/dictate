@@ -1,5 +1,7 @@
-<svg viewBox="0 0 24 24" aria-hidden="true" >
-  <g>
-    <path d="M8 3v18M4 9v6m8-8v10m4-12v14m4-10v6" stroke="currentColor" stroke-width="2"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <path fill="#3c5cd8" d="M20 9.178 a 1 1 0 0 1 1 1 v 4 a 1 1 0 1 1 -2 0 v -4 a 1 1 0 0 1 1 -1"></path>
+  <path fill="#4c6ee2" d="M16 5.178 a 1 1 0 0 1 1 1 v 12 a 1 1 0 1 1 -2 0 v -12 a 1 1 0 0 1 1 -1"></path>
+  <path fill="#5d7fec" d="M12 7.178 a 1 1 0 0 1 1 1 v 8 a 1 1 0 1 1 -2 0 v -8 a 1 1 0 0 1 1 -1"></path>
+  <path fill="#6d91f5" d="M8 3.178 a 1 1 0 0 1 1 1 v 16 a 1 1 0 1 1 -2 0 v -16 a 1 1 0 0 1 1 -1"></path>
+  <path fill="#7da2ff" d="M4 9.178 a 1 1 0 0 1 1 1 v 4 a 1 1 0 1 1 -2 0 v -4 a 1 1 0 0 1 1 -1"></path>
 </svg>

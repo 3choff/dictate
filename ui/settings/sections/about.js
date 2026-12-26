@@ -1,3 +1,4 @@
+import { resetIcon } from '../components/reset-icon.js';
 import { i18n } from '../../shared/i18n.js';
 
 export class AboutSection {
@@ -16,6 +17,7 @@ export class AboutSection {
         section.appendChild(this.createButtonRow(i18n.t('about.reportIssue'), 'about-help', 'Help', this.getHelpIcon()));
         section.appendChild(this.createButtonRow(i18n.t('about.donate'), 'about-donate', i18n.t('footer.donate'), this.getDonateIcon()));
 
+        section.appendChild(this.createButtonRow('Initial setup', 'about-run-setup', 'Run setup', resetIcon('about-icon')));
         return section;
     }
 

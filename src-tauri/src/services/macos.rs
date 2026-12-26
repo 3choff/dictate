@@ -347,6 +347,8 @@ tauri_panel! {
     })
 }
 
+pub fn accessibility_trusted() -> bool { unsafe { AXIsProcessTrusted() } }
+
 pub fn ensure_accessibility() -> Result<(), String> {
     if unsafe { AXIsProcessTrusted() } { return Ok(()); }
     // Ask only when an action needs input access, not on every launch.
@@ -539,6 +541,12 @@ pub fn update_panel_material_bounds(
     backdrop.origin.y -= pixel;
     backdrop.size.width += 2.0 * pixel;
     backdrop.size.height += 2.0 * pixel;
+    // The web spring owns motion; prevent Core Animation from adding its own
+    // trailing interpolation to the glass frame or clipping path.
+    unsafe {
+        let _: () = msg_send![class!(CATransaction), begin];
+        let _: () = msg_send![class!(CATransaction), setDisableActions: true];
+    }
     effect.setAutoresizingMask(tauri_nspanel::objc2_app_kit::NSAutoresizingMaskOptions::empty());
     effect.setFrame(backdrop);
 
@@ -549,13 +557,18 @@ pub fn update_panel_material_bounds(
         );
         unsafe {
             let _: () = msg_send![effect, setCornerRadius: radius + pixel];
-            let mask: Retained<AnyObject> = msg_send![class!(CAShapeLayer), new];
+            let existing: Option<Retained<AnyObject>> = msg_send![&*layer, mask];
+            let mask: Retained<AnyObject> = match existing {
+                Some(mask) if msg_send![&*mask, isKindOfClass: class!(CAShapeLayer)] => mask,
+                _ => msg_send![class!(CAShapeLayer), new],
+            };
             let path = CGPathCreateWithRoundedRect(rect, radius, radius, std::ptr::null());
             let _: () = msg_send![&*mask, setPath: path];
             let _: () = msg_send![&*layer, setMask: &*mask];
             core_foundation::base::CFRelease(path);
         }
     }
+    unsafe { let _: () = msg_send![class!(CATransaction), commit]; }
 }
 
 // Tags assigned by the pinned window-vibrancy version. The same bounds

@@ -74,6 +74,7 @@ export class PasswordField {
                 document.dispatchEvent(new CustomEvent('credential-updated'));
             }
         } catch (error) {
+            this.status.classList.remove("setup-success");
             this.status.textContent = String(error);
         } finally {
             this.input.disabled = this.eye.disabled = false;
@@ -90,7 +91,8 @@ export class PasswordField {
         this.save.textContent = saved ? 'Replace key' : 'Save key';
         this.updateSaveState();
         this.remove.disabled = !saved;
-        this.status.textContent = saved ? 'API key saved in the system credential store.' : 'No API key saved.';
+        this.status.classList.toggle('setup-success', saved);
+        this.status.textContent = saved ? 'API key saved.' : 'No API key saved.';
     }
 
     updateSaveState() {

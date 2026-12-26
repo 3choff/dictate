@@ -1,4 +1,4 @@
-import { BLOOM, SETTLE, CONTENT, advanceSpring as advance } from '../shared/spring.js';
+import { BLOOM, SETTLE, CONTENT, CONTENT_DELAY_MS, advanceSpring as advance } from '../shared/spring.js';
 
 export function animateCompactSurface(handle, content) {
     if (!handle || !content) return;
@@ -20,6 +20,7 @@ export function animateCompactSurface(handle, content) {
         content.style.transform = `scale(${0.4 + 0.6 * text.position})`;
         // Keep glyphs sharp as the content spring overshoots and settles.
         content.style.filter = 'none';
+        document.dispatchEvent(new Event('compact-surface-frame'));
     }
 
     function tick(now) {
@@ -67,7 +68,7 @@ export function animateCompactSurface(handle, content) {
             return;
         }
         const now = performance.now();
-        contentAfter = now + (target ? 50 : 0);
+        contentAfter = now + (target ? CONTENT_DELAY_MS : 0);
         if (frame === null) {
             lastTime = now;
             frame = requestAnimationFrame(tick);

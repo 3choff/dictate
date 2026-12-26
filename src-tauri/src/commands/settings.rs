@@ -186,7 +186,7 @@ fn default_push_to_talk_enabled() -> bool {
 }
 
 fn default_dark_mode_enabled() -> bool {
-    true  // Default to dark mode
+    false // Default to light mode
 }
 
 fn default_start_hidden() -> bool {
@@ -634,7 +634,7 @@ pub async fn exit_app(app: AppHandle, quit_state: tauri::State<'_, QuitState>) -
 }
 
 #[tauri::command]
-pub async fn update_settings_size(app: AppHandle, width: f64, height: f64) -> Result<bool, String> {
+pub async fn update_settings_size(app: AppHandle, width: f64, height: f64, onboarding: Option<bool>, center: Option<bool>) -> Result<bool, String> {
     if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
         return Err("Invalid settings dimensions".into());
     }
@@ -666,6 +666,10 @@ pub async fn update_settings_size(app: AppHandle, width: f64, height: f64) -> Re
     let scale = monitor.scale_factor();
     let width = width.min(work_area.width as f64 / scale);
     let height = height.min((work_area.height as f64 / scale - 20.0).max(1.0));
+    let (width, height) = if onboarding.unwrap_or(false) {
+        let side = width.min(height);
+        (side, side)
+    } else { (width, height) };
     let settings_w_px = width * scale;
     let settings_h_px = height * scale;
 
@@ -680,6 +684,11 @@ pub async fn update_settings_size(app: AppHandle, width: f64, height: f64) -> Re
         gap_px,
     );
 
+    let (new_x, new_y) = if onboarding.unwrap_or(false) {
+        (work_x + (work_area.width as f64 - settings_w_px) / 2.0,
+         work_y + (work_area.height as f64 - settings_h_px) / 2.0)
+    } else { (new_x, new_y) };
+
     // Apply content size (logical) and move (physical)
     let target_size = tauri::LogicalSize { width, height }.to_physical::<u32>(scale);
     if settings_wnd.inner_size().map_err(|e| e.to_string())? != target_size {
@@ -687,7 +696,7 @@ pub async fn update_settings_size(app: AppHandle, width: f64, height: f64) -> Re
             .map_err(|e| e.to_string())?;
     }
     // Reposition on reopen, but keep a dragged visible window where it is.
-    if !settings_wnd.is_visible().map_err(|e| e.to_string())? {
+    if center.unwrap_or(false) || !settings_wnd.is_visible().map_err(|e| e.to_string())? {
         settings_wnd
         .set_position(tauri::Position::Physical(tauri::PhysicalPosition {
             x: new_x as i32,

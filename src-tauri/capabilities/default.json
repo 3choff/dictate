@@ -2,7 +2,13 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default permissions for Dictate app",
-  "windows": ["main", "settings", "tray_menu", "transcript_overlay", "error_overlay"],
+  "windows": [
+    "main",
+    "settings",
+    "tray_menu",
+    "transcript_overlay",
+    "error_overlay"
+  ],
   "permissions": [
     "core:default",
     "core:event:allow-listen",
@@ -20,10 +26,45 @@
     {
       "identifier": "opener:allow-open-url",
       "allow": [
-        { "url": "https://github.com/3choff/dictate/issues" },
-        { "url": "https://github.com/3choff/dictate/releases" },
-        { "url": "https://github.com/3choff/dictate" },
-        { "url": "https://ko-fi.com/3choff" }
+        {
+          "url": "https://github.com/3choff/dictate/issues"
+        },
+        {
+          "url": "https://github.com/3choff/dictate/releases"
+        },
+        {
+          "url": "https://github.com/3choff/dictate"
+        },
+        {
+          "url": "https://ko-fi.com/3choff"
+        },
+        {
+          "url": "https://aistudio.google.com/apikey"
+        },
+        {
+          "url": "https://console.groq.com/keys"
+        },
+        {
+          "url": "https://console.mistral.ai/api-keys"
+        },
+        {
+          "url": "https://console.deepgram.com/"
+        },
+        {
+          "url": "https://play.cartesia.ai/keys"
+        },
+        {
+          "url": "https://elevenlabs.io/app/settings/api-keys"
+        },
+        {
+          "url": "https://cloud.sambanova.ai/apis"
+        },
+        {
+          "url": "https://fireworks.ai/account/api-keys"
+        },
+        {
+          "url": "https://nyra-labs.com/"
+        }
       ]
     }
   ]

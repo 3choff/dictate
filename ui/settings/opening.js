@@ -1,5 +1,5 @@
-import { waitForPaint } from '../shared/window-presentation.js';
-import { BLOOM, CONTENT, advanceSpring } from '../shared/spring.js';
+import { waitForPaint, createMaterialUpdater } from '../shared/window-presentation.js';
+import { BLOOM, CONTENT, CONTENT_DELAY_MS, advanceSpring } from '../shared/spring.js';
 
 // Use the context menu's motion, with a smaller expansion on this larger surface.
 export function createSettingsOpening(invoke) {
@@ -7,6 +7,7 @@ export function createSettingsOpening(invoke) {
     const nativeGlass = document.documentElement.classList.contains('macos-vibrancy');
     const surface = document.querySelector('.settings-surface');
     const content = document.querySelector('.settings-content-frame');
+    const material = createMaterialUpdater(invoke);
     let generation = 0;
     let frame = null;
     let animating = false;
@@ -14,6 +15,7 @@ export function createSettingsOpening(invoke) {
 
     function cancel() {
         generation++;
+        material.clear();
         if (frame !== null) cancelAnimationFrame(frame);
         frame = null;
         animating = false;
@@ -24,7 +26,7 @@ export function createSettingsOpening(invoke) {
         content.style.opacity = Math.max(0, Math.min(1, text));
         if (nativeGlass) {
             const rect = surface.getBoundingClientRect();
-            await invoke('update_main_material_bounds', {
+            await material.update({
                 x: rect.x, y: rect.y, width: rect.width, height: rect.height,
                 radius: 14, shown: true,
             });
@@ -58,8 +60,8 @@ export function createSettingsOpening(invoke) {
         const shape = { position: 0, velocity: 0 };
         const text = { position: 0, velocity: 0 };
         let last = performance.now();
-        const contentAfter = last + 50;
-        async function tick(now) {
+        const contentAfter = last + CONTENT_DELAY_MS;
+        function tick(now) {
             frame = null;
             if (token !== generation) return;
             const elapsed = Math.min(0.05, Math.max(0, (now - last) / 1000));
@@ -67,15 +69,13 @@ export function createSettingsOpening(invoke) {
             last = now;
             advanceSpring(shape, 1, BLOOM, elapsed);
             advanceSpring(text, 1, CONTENT, contentElapsed);
-            try {
-                await draw(shape.position, text.position);
-            } catch (error) {
+            draw(shape.position, text.position).catch(error => {
+                if (token !== generation) return;
                 cancel();
                 surface.style.transform = 'none';
                 content.style.opacity = '1';
                 console.error('Could not animate Settings:', error);
-                return;
-            }
+            });
             if (token !== generation) return;
             if (shape.position !== 1 || text.position !== 1) frame = requestAnimationFrame(tick);
             else animating = false;

@@ -1,5 +1,7 @@
+import { rewriteIcon } from '../shared/rewrite-icon.js';
 // Import frontend modules
 import { AudioVisualizer } from './audio/audio-visualizer.js';
+import { createMaterialUpdater } from '../shared/window-presentation.js';
 import { animateCompactSurface } from './compact-spring.js';
 import { AudioCaptureManager } from './audio/audio-capture.js';
 import { createProvider } from './providers/provider-factory.js';
@@ -52,10 +54,13 @@ let ignoreNextRewriteClick = false;
 let currentSession = null;
 // Audio can be released before the provider finishes inserting text.
 let finalizing = null;
+let activityUpdates = Promise.resolve();
 function syncConfigurationActivity() {
-    invoke('set_configuration_activity', {
+    const payload = {
+        recording: isRecording,
         busy: Boolean(isRecording || currentSession || finalizing || document.getElementById('rewriteBtn')?.classList.contains('loading'))
-    }).catch(error => console.warn('Could not update configuration activity:', error));
+    };
+    activityUpdates = activityUpdates.then(() => invoke('set_configuration_activity', payload)).catch(error => console.warn('Could not update configuration activity:', error));
 }
 
 
@@ -65,6 +70,7 @@ let windowAutoShownForDictation = false;
 const micButton = document.getElementById('micButton');
 const settingsBtn = document.getElementById('settingsBtn');
 const rewriteBtn = document.getElementById('rewriteBtn');
+rewriteBtn.innerHTML = rewriteIcon;
 const closeBtnTop = document.getElementById('close-btn-top');
 const closeBtnCompact = document.getElementById('close-btn-compact');
 const visualizerContainer = document.getElementById('audioVisualizer');
@@ -82,26 +88,22 @@ micWrapper?.addEventListener('pointerleave', () => setMicrophoneHovered(false));
 
 if (/Mac/i.test(navigator.platform)) {
     document.documentElement.classList.add('macos-vibrancy');
-    let previousMaterialBounds = '';
-    let materialUpdatePending = false;
+    const material = createMaterialUpdater(invoke);
     const syncMaterial = () => {
         const compact = document.body.classList.contains('compact-mode');
         const surface = compact ? document.querySelector('.compact-handle') : mainContainer;
         const rect = surface?.getBoundingClientRect();
-        if (rect && rect.width > 0 && rect.height > 0 && !materialUpdatePending) {
-            const bounds = { x: rect.x, y: rect.y, width: rect.width, height: rect.height,
-                radius: compact ? Math.min(30, rect.height / 2) : 14 };
-            const signature = JSON.stringify(bounds);
-            if (signature !== previousMaterialBounds) {
-                materialUpdatePending = true;
-                invoke('update_main_material_bounds', bounds).then(() => {
-                    previousMaterialBounds = signature;
-                }).catch(error => console.warn('Failed to update main material:', error))
-                    .finally(() => { materialUpdatePending = false; });
-            }
+        if (rect && rect.width > 0 && rect.height > 0) {
+            material.update({ x: rect.x, y: rect.y, width: rect.width, height: rect.height,
+                radius: compact ? Math.min(30, rect.height / 2) : 14 })
+                .catch(error => console.warn('Failed to update main material:', error));
         }
-        requestAnimationFrame(syncMaterial);
     };
+    // Read bounds immediately after the spring draws, rather than polling
+    // before the next frame and always trailing the visible surface.
+    document.addEventListener('compact-surface-frame', syncMaterial);
+    new ResizeObserver(syncMaterial).observe(mainContainer);
+    new MutationObserver(syncMaterial).observe(document.body, { attributes: true, attributeFilter: ['class'] });
     requestAnimationFrame(syncMaterial);
 }
 new MutationObserver(syncConfigurationActivity).observe(micButton, {
@@ -893,6 +895,8 @@ async function startRecording() {
 
 // User-facing errors use a separate native surface, sized for the message.
 function showErrorOverlay(message, duration = 5000) {
+    // Setup can explain a failed practice attempt without exposing transcript text.
+    window.__TAURI__?.event?.emitTo('settings', 'setup-practice-error', String(message)).catch(() => {});
     invoke('show_error_overlay', { message, duration })
         .catch(error => console.error('Failed to display message overlay:', error));
 }
@@ -1296,5 +1300,7 @@ loadSettings().then(async () => {
     }
     document.documentElement.classList.remove('window-initializing');
     await invoke('frontend_ready');
+    const setup = await invoke('onboarding_status');
+    if (!setup.completed) await invoke('open_settings_window');
 }).catch(error => console.error('Main window initialization failed:', error));
 loadAudioCues();

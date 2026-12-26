@@ -1,8 +1,10 @@
-// Jot's response/damping pairs, integrated as damped springs rather than
-// fixed-duration easing. Retargeting preserves velocity during a reversal.
-export const BLOOM = { response: 0.45, damping: 0.55 };
-export const SETTLE = { response: 0.30, damping: 0.85 };
-export const CONTENT = { response: 0.34, damping: 0.70 };
+// Short, controlled opening springs keep surfaces and content responsive.
+// Retargeting preserves velocity during a reversal.
+export const BLOOM = { response: 0.22, damping: 0.80 };
+export const SETTLE = { response: 0.225, damping: 0.85 };
+export const CONTENT = { response: 0.20, damping: 0.85 };
+
+export const CONTENT_DELAY_MS = 0;
 
 export function advanceSpring(spring, target, config, elapsed) {
     const frequency = 2 * Math.PI / config.response;

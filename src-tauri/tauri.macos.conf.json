@@ -10,7 +10,26 @@
     ],
     "macOS": {
       "minimumSystemVersion": "11.0",
-      "entitlements": "Entitlements.plist"
+      "entitlements": "Entitlements.plist",
+      "dmg": {
+        "background": "dmg/background.png",
+        "windowSize": {
+          "width": 720,
+          "height": 460
+        },
+        "windowPosition": {
+          "x": 200,
+          "y": 140
+        },
+        "appPosition": {
+          "x": 190,
+          "y": 245
+        },
+        "applicationFolderPosition": {
+          "x": 530,
+          "y": 245
+        }
+      }
     },
     "resources": [
       "assets/audio/*",

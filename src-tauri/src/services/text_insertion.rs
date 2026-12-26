@@ -9,14 +9,21 @@ pub async fn composition_owner(app: &AppHandle, mode: &str) -> Result<Option<Str
 }
 
 pub async fn insert(app: &AppHandle, text: &str, mode: &str, owner: Option<&str>) -> Result<(), String> {
-    match mode {
+    let result = match mode {
         "typing" => super::direct_typing::inject_text_native(text, app),
         "live_composition" => {
             let owner = owner.ok_or("No active live-composition session")?;
             composition_update(app, Some(owner), "commit", text).await
         },
         _ => super::clipboard_paste::insert_text_via_clipboard(text, app),
+    };
+    if result.is_ok() && !text.trim().is_empty() {
+        use tauri::{Emitter, Manager};
+        if let Some(window) = app.get_webview_window("settings") {
+            let _ = window.emit("setup-text-inserted", text.chars().count());
+        }
     }
+    result
 }
 
 pub async fn composition_update(app: &AppHandle, owner: Option<&str>, operation: &str, text: &str) -> Result<(), String> {

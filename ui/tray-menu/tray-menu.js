@@ -1,5 +1,5 @@
-import { waitForPaint } from '../shared/window-presentation.js';
-import { BLOOM, CONTENT, advanceSpring } from '../shared/spring.js';
+import { waitForPaint, createMaterialUpdater } from '../shared/window-presentation.js';
+import { BLOOM, CONTENT, CONTENT_DELAY_MS, advanceSpring } from '../shared/spring.js';
 
 const { invoke } = window.__TAURI__?.core || {};
 const { getCurrentWindow } = window.__TAURI__?.window || {};
@@ -10,12 +10,14 @@ if (/Mac/i.test(navigator.platform)) {
 
 const nativeGlass = document.documentElement.classList.contains('macos-vibrancy');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const material = createMaterialUpdater(invoke);
 let opening = 0;
 let animationFrame = null;
 let warming = false;
 
 function cancelOpening() {
     opening++;
+    material.clear();
     warming = false;
     if (animationFrame !== null) cancelAnimationFrame(animationFrame);
     animationFrame = null;
@@ -29,7 +31,7 @@ async function drawOpening(shape, text, fromBottom) {
     content.style.opacity = Math.max(0, Math.min(1, text));
     if (nativeGlass && invoke) {
         const rect = surface.getBoundingClientRect();
-        await invoke('update_main_material_bounds', {
+        await material.update({
             x: rect.x, y: rect.y, width: rect.width, height: rect.height,
             radius: 12, shown: true,
         });
@@ -40,8 +42,8 @@ function animateOpening(token, fromBottom) {
     const shape = { position: 0, velocity: 0 };
     const text = { position: 0, velocity: 0 };
     let last = performance.now();
-    const contentAfter = last + 50;
-    async function tick(now) {
+    const contentAfter = last + CONTENT_DELAY_MS;
+    function tick(now) {
         animationFrame = null;
         if (token !== opening) return;
         const elapsed = Math.min(0.05, Math.max(0, (now - last) / 1000));
@@ -49,14 +51,11 @@ function animateOpening(token, fromBottom) {
         last = now;
         advanceSpring(shape, 1, BLOOM, elapsed);
         advanceSpring(text, 1, CONTENT, contentElapsed);
-        try {
-            // Await native bounds before scheduling another frame: never queue stale masks.
-            await drawOpening(shape.position, text.position, fromBottom);
-        } catch (error) {
+        drawOpening(shape.position, text.position, fromBottom).catch(error => {
+            if (token !== opening) return;
             console.error('Could not animate menu material:', error);
-            await safeHide();
-            return;
-        }
+            safeHide();
+        });
         if (token === opening && (shape.position !== 1 || text.position !== 1)) {
             animationFrame = requestAnimationFrame(tick);
         }

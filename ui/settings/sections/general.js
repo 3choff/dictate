@@ -73,6 +73,7 @@ export class GeneralSection {
             setup.id = 'live-composition-setup';
             setup.className = 'live-composition-setup';
             const instructions = document.createElement('p');
+            instructions.className = 'live-composition-instructions';
             instructions.textContent = 'Dictate Live shows interim text as you speak with streaming models. Setup selects it as your macOS input source.';
             const actions = document.createElement('div');
             actions.className = 'live-composition-actions';
@@ -90,14 +91,27 @@ export class GeneralSection {
             };
             button.addEventListener('click', async () => {
                 button.disabled = true;
+                status.classList.remove('setup-success');
                 status.textContent = 'Setting up Dictate Live…';
                 try {
                     await invokeSetup('activate');
                     button.textContent = 'Activate Dictate Live';
+                    setup.dispatchEvent(new Event('live-composition-ready', { bubbles: true }));
                     button.disabled = false;
-                    status.textContent = 'Dictate Live selected. If another app switches keyboards, choose Dictate Live in its input menu.';
+                    status.classList.add('setup-success');
+                    status.textContent = document.body.classList.contains('onboarding-active') ? 'Dictate Live is ready.' : 'Dictate Live selected. If another app switches keyboards, choose Dictate Live in its input menu.';
                 } catch (error) {
-                    status.textContent = String(error);
+                    status.classList.remove('setup-success');
+                    const detail = String(error);
+                    status.textContent = document.body.classList.contains('onboarding-active')
+                        ? /install|register|log out/i.test(detail)
+                            ? 'Add Dictate Live in System Settings → Keyboard → Input Sources, then try again.'
+                            : /select|activate|input source/i.test(detail)
+                                ? 'Choose Dictate Live from the macOS input menu, then try again.'
+                                : /permission|access|authoriz/i.test(detail)
+                                    ? 'Allow access in System Settings, then try again.'
+                                    : 'Setup could not finish. Please try again.'
+                        : detail;
                     await refreshButton();
                 } finally {
                     document.dispatchEvent(new Event('change', { bubbles: true }));

@@ -431,6 +431,7 @@ pub fn run() {
         .manage(commands::settings::TrayMenuAnchorState(Mutex::new(None)))
         .manage(commands::settings::TrayMenuSizeState(Mutex::new(None)))
         .setup(|app| {
+            commands::onboarding::initialize(app.handle())?;
             #[cfg(target_os = "macos")]
             app.manage(services::composition::CompositionState::default());
             // AppKit-backed input initialization belongs on the main thread.
@@ -708,6 +709,7 @@ pub fn run() {
             commands::credential_status,
             commands::get_saved_api_keys,
             commands::set_configuration_activity,
+            commands::get_setup_recording_state,
             commands::export_settings,
             commands::import_settings,
             commands::reset_settings,
@@ -730,6 +732,11 @@ pub fn run() {
             commands::update_settings_size,
             commands::present_settings_window,
             commands::update_main_material_bounds,
+            commands::onboarding_status,
+            commands::save_onboarding_progress,
+            commands::onboarding_accessibility,
+            commands::onboarding_microphone_settings,
+            commands::onboarding_record,
             commands::update_main_cursor,
             commands::update_tray_menu_size,
             commands::start_streaming_transcription,

@@ -7,12 +7,23 @@ const FORMAT: &str = "dictate-settings";
 const LIMIT: u64 = 16 * 1024 * 1024;
 
 #[derive(Default)]
-pub struct ConfigurationActivity(pub std::sync::atomic::AtomicBool);
+pub struct ConfigurationActivity(pub std::sync::atomic::AtomicBool, pub std::sync::atomic::AtomicBool);
+
+#[derive(Clone, serde::Serialize)]
+pub struct SetupRecordingState { pub busy: bool, pub recording: bool }
 
 #[tauri::command]
-pub fn set_configuration_activity(app: AppHandle, window: tauri::WebviewWindow, busy: bool) -> Result<(), String> {
+pub fn get_setup_recording_state(app: AppHandle) -> SetupRecordingState {
+    let state = app.state::<ConfigurationActivity>();
+    SetupRecordingState { busy: state.0.load(std::sync::atomic::Ordering::SeqCst), recording: state.1.load(std::sync::atomic::Ordering::SeqCst) }
+}
+
+#[tauri::command]
+pub fn set_configuration_activity(app: AppHandle, window: tauri::WebviewWindow, busy: bool, recording: bool) -> Result<(), String> {
     if window.label() != "main" { return Err("Only the main window can report recording activity.".into()); }
     app.state::<ConfigurationActivity>().0.store(busy, std::sync::atomic::Ordering::SeqCst);
+    app.state::<ConfigurationActivity>().1.store(recording, std::sync::atomic::Ordering::SeqCst);
+    if let Some(settings) = app.get_webview_window("settings") { let _ = settings.emit("setup-recording-state", SetupRecordingState { busy, recording }); }
     Ok(())
 }
 
@@ -167,6 +178,7 @@ pub async fn import_settings(app: AppHandle, window: tauri::WebviewWindow) -> Re
     let message = format!("Replace your preferences, models, custom prompts, dictionary and shortcuts with this backup? Saved API keys remain on this device.\n\n{}", notes.join("\n"));
     if !confirm(&app, &window, "Import settings", message, "Import").await? { return Ok(None); }
     replace(&app, settings).await?;
+    super::onboarding::complete_after_import(&app)?;
     Ok(Some(notes))
 }
 
@@ -177,6 +189,7 @@ pub async fn reset_settings(app: AppHandle, window: tauri::WebviewWindow) -> Res
     if !confirm(&app, &window, "Reset settings",
         "Restore all preferences, models, prompts, dictionary and shortcuts to defaults? Launch at login will be turned off. Saved API keys, system permissions and the installed Dictate Live input method will be kept.".into(), "Reset").await? { return Ok(false); }
     replace(&app, Settings::default()).await?;
+    super::onboarding::reset_progress(&app)?;
     Ok(true)
 }
 

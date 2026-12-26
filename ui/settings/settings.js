@@ -1,3 +1,4 @@
+import { createOnboarding } from './onboarding.js';
 import { createSettingsOpening } from './opening.js';
 import { Sidebar } from './components/sidebar.js';
 import { DictionarySection } from './sections/dictionary.js';
@@ -37,7 +38,7 @@ function registerFieldShimmer(field) {
 
 function applyActionShimmers() {
     settingsActions?.querySelectorAll('button').forEach(button => {
-        if (button.closest('.focus-gradient-border')) return;
+        if (button.closest('.focus-gradient-border, .setup-control')) return;
         const wrapper = document.createElement('span');
         wrapper.className = 'focus-gradient-border settings-button-shimmer';
         const radius = getComputedStyle(button).borderTopLeftRadius;
@@ -112,8 +113,12 @@ let settingsLoadFailed = false;
 let promptDictionary = {};
 let sections = {}; // Will be initialized after i18n
 
+let onboardingController = null;
 let settingsPresentationReady = false;
+let initialCredentialsRequested = false;
+let credentialsRefresh = null;
 let settingsSizeTimer;
+let lastOnboardingLayout = false;
 let settingsSizing = false;
 function scheduleSettingsSize() {
     clearTimeout(settingsSizeTimer);
@@ -158,11 +163,20 @@ async function measureSettingsSize() {
     document.documentElement.classList.remove('window-initializing');
     settingsSizing = true;
     try {
+        const onboarding = document.body.classList.contains('onboarding-active');
         const needsPresentation = await invoke('update_settings_size', {
-            width: Math.ceil(document.body.getBoundingClientRect().width), height: height + 20,
+            width: onboarding ? 660 : 450, height: onboarding ? 660 : height + 20,
+            onboarding, center: onboarding !== lastOnboardingLayout,
         });
+        lastOnboardingLayout = onboarding;
         if (needsPresentation) await settingsOpening.present();
         else await settingsOpening.refresh();
+        // Secret reads may open a system Keychain prompt. Start them only after
+        // the prepared window is visible, so approval never gates presentation.
+        if (!initialCredentialsRequested) {
+            initialCredentialsRequested = true;
+            void refreshCredentials();
+        }
     } catch (error) {
         console.error('Failed to size or present settings:', error);
     } finally {
@@ -324,7 +338,16 @@ function setupBackupActions() {
             const result = await invoke(event.detail);
             if (result === false || result === null) return;
             document.getElementById('settings-operation-status').textContent = '';
+            if (event.detail === 'import_settings' && document.body.classList.contains('onboarding-active')) {
+                // Import completed setup on the backend. Destroy this setup
+                // window so the next Settings open creates the normal view.
+                await getCurrentWindow().close();
+                return;
+            }
             if (event.detail !== 'export_settings') {
+                // Reset schedules setup for the next app launch, rather than
+                // opening it as a side effect of refreshing Settings now.
+                if (event.detail === 'reset_settings') sessionStorage.setItem('setup-after-reset', '1');
                 // Rebuild labels and dropdowns too, including a changed UI language.
                 window.location.reload();
             }
@@ -337,7 +360,14 @@ function setupBackupActions() {
     });
 }
 
-async function refreshCredentials() {
+function refreshCredentials() {
+    // Saving a key emits both a local and a backend event. Share the same read.
+    if (credentialsRefresh) return credentialsRefresh;
+    credentialsRefresh = readCredentials().finally(() => { credentialsRefresh = null; });
+    return credentialsRefresh;
+}
+
+async function readCredentials() {
     try {
         const keys = await invoke('get_saved_api_keys');
         for (const section of [sections.transcription, sections.rewrite]) {
@@ -352,7 +382,10 @@ async function refreshCredentials() {
 function setupEventListeners() {
     const closeBtn = document.getElementById('close-settings-btn');
     closeBtn.addEventListener('click', async () => {
-        if (await saveSettings()) getCurrentWindow().close();
+        const saved = document.body.classList.contains('onboarding-active')
+            ? await onboardingController?.suspend()
+            : await saveSettings();
+        if (saved) await getCurrentWindow().close();
     });
     
     const openExternal = (url, errorMessage) => {
@@ -481,8 +514,6 @@ async function loadSettings(loadedSettings) {
         sections.general.loadValues(normalizedSettings);
         sections.shortcuts.loadValues(normalizedSettings);
         sections.ui.loadValues(normalizedSettings);
-        await refreshCredentials();
-        
         const theme = normalizedSettings.darkModeEnabled ? 'dark' : 'light';
         document.documentElement.setAttribute('data-theme', theme);
         if (invoke) {
@@ -880,6 +911,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.body.getBoundingClientRect();
     document.documentElement.classList.remove("window-initializing");
     settingsPresentationReady = true;
+    try { onboardingController = await createOnboarding({ invoke, saveSettings, sections }); }
+    catch (error) { reportSettingsError(error); }
     scheduleSettingsSize();
     // Provider and language choices can change which fields are displayed.
     document.addEventListener('change', scheduleSettingsSize);
