@@ -26,6 +26,7 @@ export class TranscriptionSection {
 
         this.providerField = new SelectField('api-service', i18n.t('transcription.model'), [
             { value: 'deepgram', label: 'Deepgram Nova 3 (Real-time)' },
+            { value: 'greenpt', label: 'GreenPT (Real-time)' },
             { value: 'elevenlabs', label: 'ElevenLabs Scribe v2 (Real-time)' },
             { value: 'cartesia', label: 'Cartesia Ink Whisper (Real-time)' },
             { value: 'voxtral', label: 'Mistral Voxtral (Real-time)' },
@@ -45,6 +46,7 @@ export class TranscriptionSection {
         this.apiKeyFields = {
             groq: new PasswordField('groqApiKey', `Groq ${apiKeyLabel}`, placeholder),
             deepgram: new PasswordField('deepgramApiKey', `Deepgram ${apiKeyLabel}`, placeholder),
+            greenpt: new PasswordField('greenptApiKey', `GreenPT ${apiKeyLabel}`, placeholder),
             cartesia: new PasswordField('cartesiaApiKey', `Cartesia ${apiKeyLabel}`, placeholder),
             gemini: new PasswordField('geminiApiKey', `Gemini ${apiKeyLabel}`, placeholder),
             mistral: new PasswordField('mistralApiKey', `Mistral ${apiKeyLabel}`, placeholder),

@@ -74,6 +74,7 @@ let FIREWORKS_API_KEY = '';
 let GEMINI_API_KEY = '';
 let MISTRAL_API_KEY = '';
 let DEEPGRAM_API_KEY = '';
+let GREENPT_API_KEY = '';
 let CARTESIA_API_KEY = '';
 let ELEVENLABS_API_KEY = '';
 let INCEPTION_API_KEY = '';
@@ -302,6 +303,7 @@ async function loadSettings() {
         GEMINI_API_KEY = settings.gemini_api_key || '';
         MISTRAL_API_KEY = settings.mistral_api_key || '';
         DEEPGRAM_API_KEY = settings.deepgram_api_key || '';
+        GREENPT_API_KEY = settings.greenpt_api_key || '';
         CARTESIA_API_KEY = settings.cartesia_api_key || '';
         ELEVENLABS_API_KEY = settings.elevenlabs_api_key || '';
         INCEPTION_API_KEY = settings.inception_api_key || '';
@@ -674,6 +676,7 @@ async function startRecording() {
             'sambanova': SAMBANOVA_API_KEY,
             'fireworks': FIREWORKS_API_KEY,
             'deepgram': DEEPGRAM_API_KEY,
+            'greenpt': GREENPT_API_KEY,
             'cartesia': CARTESIA_API_KEY,
             'elevenlabs': ELEVENLABS_API_KEY,
             'voxtral': MISTRAL_API_KEY,
@@ -727,7 +730,7 @@ async function startRecording() {
         status.textContent = i18n.t('main.recording');
         
         // Open transcript overlay for streaming providers with partial support
-        if ((API_SERVICE === 'elevenlabs' || API_SERVICE === 'deepgram' || API_SERVICE === 'cartesia' || API_SERVICE === 'gemini-live') && SHOW_TRANSCRIPT_OVERLAY) {
+        if ((API_SERVICE === 'elevenlabs' || API_SERVICE === 'deepgram' || API_SERVICE === 'greenpt' || API_SERVICE === 'cartesia' || API_SERVICE === 'gemini-live') && SHOW_TRANSCRIPT_OVERLAY) {
             invoke('open_transcript_overlay').catch(e => 
                 console.error('[Overlay] Failed to open:', e)
             );
@@ -788,6 +791,7 @@ function getProviderDisplayName(provider) {
         'sambanova': 'SambaNova',
         'fireworks': 'Fireworks',
         'deepgram': 'Deepgram',
+        'greenpt': 'GreenPT',
         'cartesia': 'Cartesia',
         'elevenlabs': 'ElevenLabs',
         'voxtral': 'Voxtral',

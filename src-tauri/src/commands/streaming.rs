@@ -44,19 +44,19 @@ pub async fn start_streaming_transcription(
     let session_id = format!("{}_{}", provider, chrono::Utc::now().timestamp());
     
     match provider.as_str() {
-        "deepgram" => {
-            // Start Deepgram streaming
+        "deepgram" | "greenpt" => {
             // Clone language for voice commands before passing ownership to start_streaming
             let voice_lang = language.clone();
             
             let (audio_tx, mut transcript_rx, mut partial_rx) = providers::deepgram::start_streaming(
+                &provider,
                 api_key,
                 language,
                 smart_format,
                 encoding,
             )
             .await
-            .map_err(|e| format!("Failed to start Deepgram: {}", e))?;
+            .map_err(|e| format!("Failed to start {provider}: {}", e))?;
             
             // Store audio sender for this session
             {
