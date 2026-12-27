@@ -56,7 +56,8 @@ export function createProvider(serviceName, config) {
             return new CrisperWhisperProvider(config);
         
         case 'deepgram':
-            return new DeepgramProvider(config);
+        case 'greenpt':
+            return new DeepgramProvider(config, serviceName.toLowerCase());
         
         case 'cartesia':
             return new CartesiaProvider(config);
@@ -87,6 +88,7 @@ export function getAvailableProviders() {
         'fireworks',
         'crisperwhisper',
         'deepgram',
+        'greenpt',
         'cartesia',
         'voxtral',
         'elevenlabs'
@@ -99,5 +101,5 @@ export function getAvailableProviders() {
  * @returns {boolean}
  */
 export function isStreamingProvider(serviceName) {
-    return ['deepgram', 'cartesia', 'voxtral', 'elevenlabs', 'gemini-live'].includes(serviceName.toLowerCase());
+    return ['deepgram', 'greenpt', 'cartesia', 'voxtral', 'elevenlabs', 'gemini-live'].includes(serviceName.toLowerCase());
 }

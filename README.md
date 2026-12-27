@@ -17,7 +17,7 @@ If Dictate improves your workflow, please consider supporting ongoing AI members
 *   **Desktop Dictation:** Record your voice and have it transcribed into text.
 *   **Seamless Text Insertion:** Automatically pastes or types the transcribed text into your active application.
 *   **Standalone Windows Executable:** Packaged as a portable `.exe` for easy distribution and use.
-*   **Interactive Settings:** Configure API keys, transcription services (Deepgram, Cartesia, Groq, Gemini, Mistral, SambaNova, Fireworks), text rewrite provider and mode (Groq, Gemini, Mistral, SambaNova, Fireworks, Inception), transcription language, and text insertion modes through a dedicated settings window.
+*   **Interactive Settings:** Configure API keys, transcription services (Deepgram, GreenPT, Cartesia, Groq, Gemini, Mistral, SambaNova, Fireworks), text rewrite provider and mode (Groq, Gemini, Mistral, SambaNova, Fireworks, Inception), transcription language, and text insertion modes through a dedicated settings window.
 *   **Help & Support:** Quick access to the project's GitHub page via a help button.
 *   **Global Keyboard Shortcuts:** System-wide shortcuts for recording, text rewrite, compact mode, and more (see [Keyboard Shortcuts](#keyboard-shortcuts) section).
 *   **Text Rewrite:** Select any text in any app and click the sparkle button (or press `Ctrl+Shift+R`) to rewrite it. **Smart Selection Awareness:** If text is selected, it rewrites only that portion; if nothing is selected, it automatically selects all text in the focused area and rewrites the entire content. Choose from Grammar Correction, Professional Tone, Polite Tone, Casual Tone, or Structured & Organized. **Fully customizable prompts:** Edit the instructions for any mode directly in settings to tailor the AI's behavior to your exact needs.
@@ -26,6 +26,7 @@ If Dictate improves your workflow, please consider supporting ongoing AI members
 *   **Push‑to‑Talk (Batch Providers):** Optional mode that records only while you hold the recording shortcut, then transcribes immediately on release. Enable it in Settings → Customize. Supported with Groq, Gemini, Mistral, SambaNova, and Fireworks. When a streaming provider (Deepgram, Cartesia) is selected, Push‑to‑Talk is disabled and a brief warning explains it’s only available with batch providers.
 *   **Multiple Transcription Services:**
     *   **Groq:** ML-based Voice Activity Detection (VAD) with intelligent speech segmentation.
+    *   **GreenPT:** [Live transcription](https://docs.greenpt.ai/audio-live) with a separate GreenPT API key. Choose a language for `green-s` or Multilingual for `green-s-pro` with automatic language detection. Multilingual audio is billed at a higher rate.
     *   **Deepgram:** Real-time streaming transcription for lower latency.
     *   **Cartesia:** Real-time streaming transcription using a dedicated PCM pipeline.
     *   **CrisperWhisper 2.0:** High-accuracy batch transcription endpoint with verbatim and intended speech cleaning.
@@ -127,7 +128,7 @@ Dictate features a "Smart Rewrite" capability that allows you to quickly refine 
 ### Settings
 
 Click the gear icon in the Dictate window to open the settings. Here you can:
-*   Enter your API keys for Groq, Deepgram, Cartesia, Gemini, Mistral, SambaNova, Fireworks, and Inception.
+*   Enter your API keys for Groq, Deepgram, GreenPT, Cartesia, Gemini, Mistral, SambaNova, Fireworks, and Inception.
 *   Select your preferred transcription service and transcription language (or leave `Multilingual`).
 *   Configure text rewrite settings:
     *   Choose rewrite mode: Grammar Correction, Professional Tone, Polite Tone, Casual Tone, or Structured & Organized

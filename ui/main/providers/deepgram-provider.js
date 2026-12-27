@@ -6,8 +6,9 @@
 import { BaseProvider } from './base-provider.js';
 
 export class DeepgramProvider extends BaseProvider {
-    constructor(config) {
+    constructor(config, provider = 'deepgram') {
         super(config);
+        this.provider = provider;
         this.audioHelpers = config.audioHelpers;
     }
 
@@ -16,7 +17,7 @@ export class DeepgramProvider extends BaseProvider {
     }
 
     getName() {
-        return 'deepgram';
+        return this.provider;
     }
 
     async start(audioCaptureManager, visualizer) {
@@ -27,7 +28,7 @@ export class DeepgramProvider extends BaseProvider {
         
         // Start backend streaming session with PCM16 encoding
         this.sessionId = await this.invoke('start_streaming_transcription', {
-            provider: 'deepgram',
+            provider: this.getName(),
             apiKey: this.apiKey,
             language: streamLanguage,
             smartFormat: this.smartFormat,
@@ -45,7 +46,7 @@ export class DeepgramProvider extends BaseProvider {
             // Downsample to 16kHz PCM16
             const int16 = this.audioHelpers.downsampleTo16kInt16(mono, sampleRate);
             
-            // Send PCM16 data to Deepgram
+            // Send PCM16 data to the streaming session
             try {
                 const audioData = Array.from(new Uint8Array(int16.buffer));
                 await this.invoke('send_streaming_audio', {
@@ -53,7 +54,7 @@ export class DeepgramProvider extends BaseProvider {
                     audioData: audioData
                 });
             } catch (error) {
-                console.error('[Deepgram] Failed to send audio:', error);
+                console.error(`[${this.provider}] Failed to send audio:`, error);
             }
         });
         
@@ -70,7 +71,7 @@ export class DeepgramProvider extends BaseProvider {
                     sessionId: this.sessionId
                 });
             } catch (error) {
-                console.error('[Deepgram] Failed to stop session:', error);
+                console.error(`[${this.provider}] Failed to stop session:`, error);
             }
             this.sessionId = null;
         }

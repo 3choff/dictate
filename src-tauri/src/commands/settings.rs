@@ -32,6 +32,8 @@ pub struct Settings {
     #[serde(default)]
     pub deepgram_api_key: String,
     #[serde(default)]
+    pub greenpt_api_key: String,
+    #[serde(default)]
     pub cartesia_api_key: String,
     #[serde(default)]
     pub elevenlabs_api_key: String,
@@ -271,6 +273,7 @@ impl Default for Settings {
             gemini_api_key: String::new(),
             mistral_api_key: String::new(),
             deepgram_api_key: String::new(),
+            greenpt_api_key: String::new(),
             cartesia_api_key: String::new(),
             elevenlabs_api_key: String::new(),
             inception_api_key: String::new(),
