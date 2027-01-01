@@ -69,7 +69,7 @@ pub struct Settings {
     pub compact_mode: bool,
     #[serde(default)]
     pub visualization_style: VisualizationStyle,
-    #[serde(default = "default_api_service")]
+    #[serde(default = "default_api_service", deserialize_with = "deserialize_api_service")]
     pub api_service: String,
     #[serde(default = "default_rewrite_provider", deserialize_with = "deserialize_rewrite_provider")]
     pub rewrite_provider: String,
@@ -248,18 +248,25 @@ fn default_api_service() -> String {
     "groq".to_string()
 }
 
+// Retired transcription selections use the default provider on load and import.
+fn deserialize_api_service<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let value = String::deserialize(deserializer)?;
+    Ok(if value == "sambanova" { default_api_service() } else { value })
+}
+
 // Preserve existing selections and backups when retired rewrite options are loaded.
 fn deserialize_rewrite_provider<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
     let value = String::deserialize(deserializer)?;
     Ok(match value.as_str() {
         "gemini-hydrogen" | "gemini-flash" => "gemini-helium".into(),
+        "sambanova" | "inception" | "inception-mercury-3" => default_rewrite_provider(),
         "mistral-5-nano" => "mistral".into(),
         _ => value,
     })
 }
 
 fn default_rewrite_provider() -> String {
-    "groq".to_string()
+    "gemini-flash-lite".to_string()
 }
 
 fn default_rewrite_mode() -> String {
@@ -1688,6 +1695,31 @@ pub async fn reposition_transcript_overlay(app: AppHandle) -> Result<bool, Strin
 #[cfg(test)]
 mod rewrite_model_tests {
     use super::*;
+
+    #[test]
+    fn retired_sambanova_transcription_migrates() {
+        let mut value = serde_json::to_value(Settings::default()).unwrap();
+        value["api_service"] = serde_json::json!("sambanova");
+        let settings: Settings = serde_json::from_value(value).unwrap();
+        assert_eq!(settings.api_service, "groq");
+        crate::commands::backup::validate(&settings).unwrap();
+    }
+
+    #[test]
+    fn rewrite_defaults_retired_models_and_cerebras_backups() {
+        assert_eq!(Settings::default().rewrite_provider, "gemini-flash-lite");
+        for model in ["sambanova", "inception", "inception-mercury-3", "cerebras", "nvidia"] {
+            let mut value = serde_json::to_value(Settings::default()).unwrap();
+            value["rewrite_provider"] = serde_json::json!(model);
+            let settings: Settings = serde_json::from_value(value).unwrap();
+            let expected = if ["cerebras", "nvidia"].contains(&model) { model } else { "gemini-flash-lite" };
+            assert_eq!(settings.rewrite_provider, expected);
+            crate::commands::backup::validate(&settings).unwrap();
+            assert_eq!(serde_json::to_value(settings).unwrap()["rewrite_provider"], expected);
+        }
+        assert_eq!(crate::services::credentials::provider("cerebras").unwrap(), "cerebras");
+        assert_eq!(crate::services::credentials::provider("nvidia").unwrap(), "nvidia");
+    }
 
     #[test]
     fn retired_rewrite_selections_migrate_and_roundtrip_as_helium() {

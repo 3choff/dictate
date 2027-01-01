@@ -140,7 +140,7 @@ mod tests {
             assert_eq!(d.vocabulary, vec!["ChatGPT"]);
             assert_eq!(d.process("chatgpt"), "chatgpt");
         }
-        for provider in ["deepgram", "elevenlabs", "groq", "cartesia", "voxtral", "mistral", "fireworks", "sambanova", "crisperwhisper"] {
+        for provider in ["deepgram", "elevenlabs", "groq", "cartesia", "voxtral", "mistral", "fireworks", "crisperwhisper"] {
             let d = Dictionary::new(&settings, provider);
             assert!(d.vocabulary.is_empty());
             assert_eq!(d.process("chatgpt"), "ChatGPT");

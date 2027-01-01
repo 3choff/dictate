@@ -4,7 +4,7 @@ use crate::voice_commands::{VoiceCommands, process_voice_commands, CommandAction
 use tauri::{AppHandle, Manager, Emitter};
 
 /// Transcribe audio segment and insert text immediately
-/// Supports multiple providers (Groq, SambaNova) with batch audio processing
+/// Supports multiple providers (Groq, Fireworks) with batch audio processing
 #[tauri::command]
 pub async fn transcribe_audio_segment(
     app: AppHandle,
@@ -39,9 +39,6 @@ pub async fn transcribe_audio_segment(
 
     // Route to selected provider (default: Groq)
     let result: Result<String, String> = match service.as_str() {
-        "sambanova" => providers::sambanova::transcribe_verbose(audio_data, api_key, normalized_lang)
-            .await
-            .map_err(|e| e.to_string()),
         "fireworks" => providers::fireworks::transcribe_verbose(audio_data, api_key, normalized_lang)
             .await
             .map_err(|e| e.to_string()),

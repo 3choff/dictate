@@ -128,7 +128,7 @@ struct ChatMessage {
 #[derive(Debug, Serialize)]
 struct ChatCompletionRequest {
     model: String,
-    chat_template_kwargs: ChatTemplateOptions,
+    reasoning_effort: String,
     messages: Vec<ChatMessage>,
     max_tokens: u32,
     top_p: f32,
@@ -137,11 +137,6 @@ struct ChatCompletionRequest {
     frequency_penalty: f32,
     temperature: f32,
     stream: bool,
-}
-
-#[derive(Debug, Serialize)]
-struct ChatTemplateOptions {
-    enable_thinking: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -183,9 +178,9 @@ pub async fn rewrite_text(
     
     // Construct the request body
     let request_body = ChatCompletionRequest {
-        model: "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b".to_string(),
+        model: "accounts/fireworks/models/kimi-k3p2-flash".to_string(),
         // Direct rewrites do not need a reasoning trace; avoid its latency.
-        chat_template_kwargs: ChatTemplateOptions { enable_thinking: false },
+        reasoning_effort: "none".to_string(),
         messages: vec![
             ChatMessage {
                 role: "system".to_string(),

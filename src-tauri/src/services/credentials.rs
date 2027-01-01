@@ -10,9 +10,11 @@ mod platform;
 #[path = "credentials/vault.rs"]
 mod vault;
 
+// Keep retired Inception names readable for existing secure vaults and migration.
+// They are no longer selectable models or active HTTP endpoints.
 pub const PROVIDERS: &[&str] = &[
     "groq", "sambanova", "fireworks", "gemini", "mistral", "deepgram",
-    "cartesia", "elevenlabs", "inception", "crisperwhisper",
+    "cartesia", "elevenlabs", "cerebras", "nvidia", "inception", "crisperwhisper",
 ];
 const SERVICE: &str = "com.3choff.dictate.api-keys";
 

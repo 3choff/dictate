@@ -22,7 +22,7 @@
         "pushToTalk": "Push-to-Talk",
         "input": "Input",
         "output": "Output",
-        "pttWarning": "Push-to-Talk is only supported with batch providers (Groq, Gemini, Mistral, SambaNova, Fireworks)",
+        "pttWarning": "Push-to-Talk is only supported with batch providers (Groq, Gemini, Mistral, Fireworks)",
         "tooltips": {
             "insertionMode": "Select the insertion mode of the transcribed text",
             "textFormatted": "Apply punctuation and capitalization to transcribed text",

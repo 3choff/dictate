@@ -9,7 +9,7 @@ const KEY_URLS = {
     gemini: 'https://aistudio.google.com/apikey', groq: 'https://console.groq.com/keys',
     mistral: 'https://console.mistral.ai/api-keys', deepgram: 'https://console.deepgram.com/',
     cartesia: 'https://play.cartesia.ai/keys', elevenlabs: 'https://elevenlabs.io/app/settings/api-keys',
-    sambanova: 'https://cloud.sambanova.ai/apis', fireworks: 'https://fireworks.ai/account/api-keys',
+    fireworks: 'https://fireworks.ai/account/api-keys',
     crisperwhisper: 'https://nyra-labs.com/',
 };
 

@@ -21,7 +21,7 @@
         "pushToTalk": "Push-to-Talk",
         "input": "Entrada",
         "output": "Saída",
-        "pttWarning": "Push-to-Talk só é compatível com provedores em lote (Groq, Gemini, Mistral, SambaNova, Fireworks)",
+        "pttWarning": "Push-to-Talk só é compatível com provedores em lote (Groq, Gemini, Mistral, Fireworks)",
         "tooltips": {
             "insertionMode": "Selecione o modo de inserção do texto transcrito",
             "textFormatted": "Aplicar pontuação e maiúsculas ao texto transcrito",

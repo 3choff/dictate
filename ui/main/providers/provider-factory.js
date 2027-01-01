@@ -6,7 +6,6 @@
 import { GroqProvider } from './groq-provider.js';
 import { GeminiProvider } from './gemini-provider.js';
 import { MistralProvider } from './mistral-provider.js';
-import { SambaNovaProvider } from './sambanova-provider.js';
 import { FireworksProvider } from './fireworks-provider.js';
 import { DeepgramProvider } from './deepgram-provider.js';
 import { CartesiaProvider } from './cartesia-provider.js';
@@ -48,9 +47,6 @@ export function createProvider(serviceName, config) {
         case 'mistral':
             return new MistralProvider(config);
         
-        case 'sambanova':
-            return new SambaNovaProvider(config);
-        
         case 'fireworks':
             return new FireworksProvider(config);
 
@@ -86,7 +82,6 @@ export function getAvailableProviders() {
         'gemini-live',
         'gemini-transcribe-live-1',
         'mistral',
-        'sambanova',
         'fireworks',
         'crisperwhisper',
         'deepgram',

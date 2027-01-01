@@ -477,7 +477,7 @@ async function loadSettings(loadedSettings) {
             provider: settings.api_service || 'groq',
             language: settings.transcription_language || 'multilingual',
             appLanguage: settings.app_language || 'en',
-            rewriteProvider: settings.rewrite_provider || 'groq',
+            rewriteProvider: settings.rewrite_provider || 'gemini-flash-lite',
             rewriteMode: settings.rewrite_mode || 'grammar_correction',
             customRewritePrompt: settings.custom_rewrite_prompt || '',
             insertionMode: settings.insertion_mode || 'typing',

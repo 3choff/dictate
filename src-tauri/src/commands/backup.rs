@@ -44,13 +44,13 @@ pub fn preferences(settings: &Settings) -> serde_json::Value {
 }
 
 pub fn validate(settings: &Settings) -> Result<(), String> {
-    if !["groq", "sambanova", "fireworks", "gemini", "gemini-transcribe", "gemini-live",
+    if !["groq", "fireworks", "gemini", "gemini-transcribe", "gemini-live",
         "gemini-transcribe-live-1", "mistral", "deepgram", "cartesia", "elevenlabs", "voxtral",
         "crisperwhisper"].contains(&settings.api_service.as_str()) {
         return Err("The transcription model in these settings is unsupported.".into());
     }
-    if !["groq", "sambanova", "fireworks", "gemini-flash-lite", "gemini-helium",
-        "mistral", "inception", "inception-mercury-3"].contains(&settings.rewrite_provider.as_str()) {
+    if !["groq", "fireworks", "gemini-flash-lite", "gemini-helium",
+        "mistral", "cerebras", "nvidia"].contains(&settings.rewrite_provider.as_str()) {
         return Err("The rewrite model in these settings is unsupported.".into());
     }
     if !["typing", "clipboard", "live_composition"].contains(&settings.insertion_mode.as_str())

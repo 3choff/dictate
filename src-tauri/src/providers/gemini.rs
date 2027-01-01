@@ -378,7 +378,11 @@ pub async fn rewrite_text(
         }],
         generation_config: Some(GenerationConfig {
             thinking_config: ThinkingConfig {
-                thinking_level: "low".to_string(),
+                thinking_level: if model == "gemini-helium" {
+                    "minimal"
+                } else {
+                    "low"
+                }.to_string(),
             },
         }),
     };

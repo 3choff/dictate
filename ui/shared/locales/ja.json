@@ -21,7 +21,7 @@
         "pushToTalk": "プッシュトゥトーク",
         "input": "入力",
         "output": "出力",
-        "pttWarning": "プッシュトゥトークはバッチプロバイダー（Groq、Gemini、Mistral、SambaNova、Fireworks）でのみサポートされています",
+        "pttWarning": "プッシュトゥトークはバッチプロバイダー（Groq、Gemini、Mistral、Fireworks）でのみサポートされています",
         "tooltips": {
             "insertionMode": "文字起こしテキストの挿入モードを選択",
             "textFormatted": "文字起こしテキストに句読点と大文字を適用",

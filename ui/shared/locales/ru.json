@@ -21,7 +21,7 @@
         "pushToTalk": "Нажми и говори",
         "input": "Ввод",
         "output": "Вывод",
-        "pttWarning": "Нажми и говори поддерживается только пакетными провайдерами (Groq, Gemini, Mistral, SambaNova, Fireworks)",
+        "pttWarning": "Нажми и говори поддерживается только пакетными провайдерами (Groq, Gemini, Mistral, Fireworks)",
         "tooltips": {
             "insertionMode": "Выберите режим вставки транскрибированного текста",
             "textFormatted": "Применить пунктуацию и заглавные буквы",

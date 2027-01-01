@@ -10,14 +10,13 @@ export class RewriteSection {
     constructor() {
         // Provider selection dropdown
         this.rewriteProviderField = new SelectField('rewrite-provider', i18n.t('rewrite.model'), [
-            { value: 'groq', label: 'Groq GPT-OSS-120B' },
-            { value: 'fireworks', label: 'Fireworks Nemotron Lightning' },
-            { value: 'sambanova', label: 'SambaNova MiniMax M3.1 Flash' },
+            { value: 'cerebras', label: 'Cerebras Inkling 2 Small' },
             { value: 'gemini-flash-lite', label: 'Gemini 3.5 Flash Lite' },
-            { value: 'gemini-helium', label: 'Gemini Helium' },
+            { value: 'groq', label: 'Groq GPT-OSS-120B' },
             { value: 'mistral', label: 'Mistral Small' },
-            { value: 'inception', label: 'Mercury 2' },
-            { value: 'inception-mercury-3', label: 'Mercury 3' }
+            { value: 'fireworks', label: 'Fireworks Kimi K3.2 Flash' },
+            { value: 'gemini-helium', label: 'Gemini Helium' },
+            { value: 'nvidia', label: 'NVIDIA NIM Inkling 2 Mini' }
         ]);
 
         const placeholder = i18n.t('rewrite.apiKeys.placeholder');
@@ -25,10 +24,10 @@ export class RewriteSection {
         this.apiKeyFields = {
             groq: new PasswordField('rewriteGroqApiKey', `Groq ${apiKeyLabel}`, placeholder),
             fireworks: new PasswordField('rewriteFireworksApiKey', `Fireworks ${apiKeyLabel}`, placeholder),
-            sambanova: new PasswordField('rewriteSambanovaApiKey', `SambaNova ${apiKeyLabel}`, placeholder),
             gemini: new PasswordField('rewriteGeminiApiKey', `Gemini ${apiKeyLabel}`, placeholder),
             mistral: new PasswordField('rewriteMistralApiKey', `Mistral ${apiKeyLabel}`, placeholder),
-            inception: new PasswordField('rewriteInceptionApiKey', `Inception ${apiKeyLabel}`, placeholder)
+            nvidia: new PasswordField('rewriteNvidiaApiKey', `NVIDIA NIM ${apiKeyLabel}`, placeholder),
+            cerebras: new PasswordField('rewriteCerebrasApiKey', `Cerebras ${apiKeyLabel}`, placeholder)
         };
 
         // Rewrite mode dropdown
@@ -127,8 +126,7 @@ export class RewriteSection {
         const keyMap = {
             'gemini-flash-lite': 'gemini',
             'gemini-helium': 'gemini',
-            'inception': 'inception',
-            'inception-mercury-3': 'inception'
+            'cerebras': 'cerebras'
         };
         const lookupKey = keyMap[provider] || provider;
         

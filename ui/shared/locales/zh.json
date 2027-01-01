@@ -21,7 +21,7 @@
         "pushToTalk": "按住说话",
         "input": "输入",
         "output": "输出",
-        "pttWarning": "按住说话仅支持批量提供商（Groq、Gemini、Mistral、SambaNova、Fireworks）",
+        "pttWarning": "按住说话仅支持批量提供商（Groq、Gemini、Mistral、Fireworks）",
         "tooltips": {
             "insertionMode": "选择转录文本的插入模式",
             "textFormatted": "对转录文本应用标点和大写",

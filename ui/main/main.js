@@ -208,7 +208,7 @@ function hasApiKey(service) {
         'gemini-live': 'gemini', 'gemini-transcribe': 'gemini',
         'gemini-transcribe-live-1': 'gemini',
         'gemini-flash-lite': 'gemini', 'gemini-helium': 'gemini',
-        'inception-mercury-3': 'inception', 'voxtral': 'mistral'
+        'voxtral': 'mistral'
     };
     return service === 'crisperwhisper' || Boolean(SAVED_API_KEYS[shared[service] || service]);
 }
@@ -225,7 +225,7 @@ let VOICE_COMMANDS_ENABLED = true;
 let AUDIO_CUES_ENABLED = true;
 let PUSH_TO_TALK_ENABLED = false;
 let REWRITE_MODE = 'grammar_correction';
-let REWRITE_PROVIDER = 'groq';
+let REWRITE_PROVIDER = 'gemini-flash-lite';
 let CUSTOM_REWRITE_PROMPT = '';
 let SHOW_TRANSCRIPT_OVERLAY = true;
 
@@ -454,7 +454,7 @@ async function loadSettings() {
         AUDIO_CUES_ENABLED = (settings.audio_cues_enabled !== false);  // Default true
         PUSH_TO_TALK_ENABLED = (settings.push_to_talk_enabled === true);  // Default false
         REWRITE_MODE = settings.rewrite_mode || 'grammar_correction';
-        REWRITE_PROVIDER = settings.rewrite_provider || 'groq';
+        REWRITE_PROVIDER = settings.rewrite_provider || 'gemini-flash-lite';
         CUSTOM_REWRITE_PROMPT = settings.custom_rewrite_prompt || '';
         const overlayWasEnabled = SHOW_TRANSCRIPT_OVERLAY;
         // Keep the saved preference intact while native marked text is in use.
@@ -466,7 +466,7 @@ async function loadSettings() {
             await invoke('close_transcript_overlay').catch(() => {});
         }
         
-        console.log(`[Settings] Loaded: provider=${API_SERVICE} lang=${LANGUAGE} formatted=${TEXT_FORMATTED} voiceCmds=${VOICE_COMMANDS_ENABLED} audioCues=${AUDIO_CUES_ENABLED} pushToTalk=${PUSH_TO_TALK_ENABLED} rewriteMode=${REWRITE_MODE} groqKeySet=${Boolean(SAVED_API_KEYS.groq)} sambaKeySet=${Boolean(SAVED_API_KEYS.sambanova)} fireworksKeySet=${Boolean(SAVED_API_KEYS.fireworks)} geminiKeySet=${Boolean(SAVED_API_KEYS.gemini)} mistralKeySet=${Boolean(SAVED_API_KEYS.mistral)} deepgramKeySet=${Boolean(SAVED_API_KEYS.deepgram)} cartesiaKeySet=${Boolean(SAVED_API_KEYS.cartesia)}`);
+        console.log(`[Settings] Loaded: provider=${API_SERVICE} lang=${LANGUAGE} formatted=${TEXT_FORMATTED} voiceCmds=${VOICE_COMMANDS_ENABLED} audioCues=${AUDIO_CUES_ENABLED} pushToTalk=${PUSH_TO_TALK_ENABLED} rewriteMode=${REWRITE_MODE} groqKeySet=${Boolean(SAVED_API_KEYS.groq)} fireworksKeySet=${Boolean(SAVED_API_KEYS.fireworks)} geminiKeySet=${Boolean(SAVED_API_KEYS.gemini)} mistralKeySet=${Boolean(SAVED_API_KEYS.mistral)} deepgramKeySet=${Boolean(SAVED_API_KEYS.deepgram)} cartesiaKeySet=${Boolean(SAVED_API_KEYS.cartesia)}`);
         
         // Restore/sync compact mode state (without animation when loading from settings)
         const isCurrentlyCompact = document.body.classList.contains('compact-mode');
@@ -718,10 +718,14 @@ async function performRewrite() {
             prompt = PRESET_PROMPTS[REWRITE_MODE] || PRESET_PROMPTS['grammar_correction'];
         }
 
+        // Measure the rewrite request only, excluding text capture and insertion.
+        const rewriteStartedAt = performance.now();
         const correctedText = await invoke('rewrite_text', {
             text: selectedText,
             prompt: prompt
         });
+        const rewriteDuration = (performance.now() - rewriteStartedAt) / 1000;
+        console.info(`[Rewrite] ${REWRITE_PROVIDER}: complete response received in ${rewriteDuration.toFixed(3)} s`);
         // Insert corrected text via clipboard regardless of settings
         await invoke('insert_text', { 
             text: correctedText,
@@ -907,7 +911,6 @@ function getProviderDisplayName(provider) {
         'groq': 'Groq',
         'gemini': 'Gemini',
         'mistral': 'Mistral',
-        'sambanova': 'SambaNova',
         'fireworks': 'Fireworks',
         'deepgram': 'Deepgram',
         'cartesia': 'Cartesia',

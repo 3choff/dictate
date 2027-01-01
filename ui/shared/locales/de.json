@@ -21,7 +21,7 @@
         "pushToTalk": "Push-to-Talk",
         "input": "Eingabe",
         "output": "Ausgabe",
-        "pttWarning": "Push-to-Talk wird nur mit Batch-Anbietern unterstützt (Groq, Gemini, Mistral, SambaNova, Fireworks)",
+        "pttWarning": "Push-to-Talk wird nur mit Batch-Anbietern unterstützt (Groq, Gemini, Mistral, Fireworks)",
         "tooltips": {
             "insertionMode": "Einfügemodus für transkribierten Text wählen",
             "textFormatted": "Interpunktion und Großschreibung anwenden",
